@@ -1,7 +1,7 @@
 #include "etl/NFTHelpers.hpp"
 #include "util/Assert.hpp"
 
-#include <utils.h>
+#include <utils.hpp>
 #include <xrpl/basics/Slice.h>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/protocol/AccountID.h>
@@ -59,6 +59,39 @@ GetLedgerHashFromLedgerHeader(char* ledgerHeaderBlob, int size, char* hash)
     std::memcpy(hash, h.data(), xrpl::uint256::size());
 }
 
+int
+ParseLedgerHeader(
+    char* ledgerHeaderBlob,
+    int size,
+    unsigned int* seq,
+    unsigned int* closeTime,
+    char* storedHash,
+    char* computedHash,
+    char* parentHash,
+    char* txHash,
+    char* accountHash
+)
+{
+    try {
+        // Clio stores the header fields followed by the ledger hash (see util::deserializeHeader)
+        xrpl::Slice const slice{ledgerHeaderBlob, static_cast<std::size_t>(size)};
+        xrpl::LedgerHeader const info = xrpl::deserializeHeader(slice, true);
+        xrpl::uint256 const computed = xrpl::calculateLedgerHash(info);
+
+        *seq = info.seq;
+        *closeTime = info.closeTime.time_since_epoch().count();
+        std::memcpy(storedHash, info.hash.data(), xrpl::uint256::size());
+        std::memcpy(computedHash, computed.data(), xrpl::uint256::size());
+        std::memcpy(parentHash, info.parentHash.data(), xrpl::uint256::size());
+        std::memcpy(txHash, info.txHash.data(), xrpl::uint256::size());
+        std::memcpy(accountHash, info.accountHash.data(), xrpl::uint256::size());
+        return 1;
+    } catch (std::exception const& e) {
+        std::cerr << "Exception: " << e.what() << std::endl;
+        return 0;
+    }
+}
+
 void
 GetAccountTxnIDFromTx(
     char* txBlob,
@@ -113,7 +146,9 @@ GetNFTFromTx(
     char* uriExists,
     unsigned int* uriSize,
     char* isBurned,
-    unsigned int* taxon
+    unsigned int* taxon,
+    char* onlyUriChanged,
+    char* owner
 )
 {
     try {
@@ -122,13 +157,13 @@ GetNFTFromTx(
         xrpl::SerialIter meta{metaBlob, (size_t)metaSize};
         // no need real ledger index, just set to 0
         xrpl::TxMeta txMeta{txn.getTransactionID(), 0, xrpl::STObject(meta, xrpl::sfMetadata)};
+        *txIdxs = txMeta.getIndex();
         auto [nftTxData, maybeNft] = etl::getNFTDataFromTx(txMeta, txn);
         *count = nftTxData.size();
         if (*count > maxCount) {
             *count = maxCount;
         }
         for (unsigned int i = 0; i < *count; i++) {
-            *txIdxs = nftTxData[i].transactionIndex;
             std::memcpy(
                 &nftTokenIds[i * xrpl::uint256::size()],
                 nftTxData[i].tokenID.data(),
@@ -146,6 +181,8 @@ GetNFTFromTx(
             }
             *isBurned = maybeNft->isBurned ? 1 : 0;
             *taxon = static_cast<uint32_t>(xrpl::nft::getTaxon(maybeNft->tokenID));
+            *onlyUriChanged = maybeNft->onlyUriChanged ? 1 : 0;
+            std::memcpy(owner, maybeNft->owner.data(), xrpl::AccountID::size());
         }
     } catch (std::exception& e) {
         std::cerr << "Exception: " << e.what() << std::endl;

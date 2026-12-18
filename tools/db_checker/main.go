@@ -60,12 +60,13 @@ var (
 	//----------------ledger_hash table----------------
 	ledgerHash    = kingpin.Flag("ledgerHash", "Whether to do ledger_hash table validation").Default("false").Bool()
 	ledgerHashFix = kingpin.Flag("ledgerHashFix", "Whether to do ledger_hash table validation and fix it in place").Default("false").Bool()
+	allowWrites   = kingpin.Flag("allow-writes", "Required with --NFTUriFix or --ledgerHashFix, which write to the database").Default("false").Bool()
 
 	clusterTimeout    = kingpin.Flag("timeout", "Maximum duration for query execution in millisecond").Short('t').Default("90000").Int()
 	clusterCQLVersion = kingpin.Flag("cql-version", "The CQL version to use").Short('l').Default("3.0.0").String()
 	keyspace          = kingpin.Flag("keyspace", "Keyspace to use").Short('k').Required().String()
 	userName          = kingpin.Flag("username", "Username to use when connecting to the cluster").String()
-	password          = kingpin.Flag("password", "Password to use when connecting to the cluster").String()
+	password          = kingpin.Flag("password", "Password to use when connecting to the cluster (or set DB_CHECKER_PASSWORD to keep it out of the shell history)").Envar("DB_CHECKER_PASSWORD").String()
 
 	awsKeyspaces = kingpin.Flag("aws-keyspaces", "Enable AWS Keyspaces specific connection settings (TLS, port 9142).").Default("false").Bool()
 	certPath     = kingpin.Flag("cert-path", "Path to the Amazon Keyspaces certificate file (e.g., sf-class2-root.crt). Required if --aws-keyspaces is set.").String()
@@ -75,6 +76,10 @@ func main() {
 	log.SetOutput(os.Stdout)
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	kingpin.Parse()
+
+	if (*NFTUriFix || *ledgerHashFix) && !*allowWrites {
+		log.Fatalf("--NFTUriFix and --ledgerHashFix write to the database: add --allow-writes if you really want that")
+	}
 
 	if *tx && *objects && (*ledgerHash || *ledgerHashFix) {
 		log.Fatalf("Can't check transactions / objects / ledger_hash at the same time")

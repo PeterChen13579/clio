@@ -31,25 +31,32 @@ func (s *stat) record(correct bool, ledger uint64) {
 }
 
 var (
-	statTxHash = &stat{name: "transactions + ledger_transactions (tx hash)", perLedger: true}
-	statTxRead = &stat{name: "transactions rows read"}
-	statAcctTx = &stat{name: "account_tx rows"}
-	statNFTTx  = &stat{name: "nf_token_transactions rows"}
-	statNFT    = &stat{name: "nf_tokens rows"}
-	statNFTURI = &stat{name: "nf_token_uris rows"}
-	statIssuer = &stat{name: "issuer_nf_tokens_v2 rows"}
-	statDiff   = &stat{name: "diff rows (keys in tx metadata)"}
-	statState  = &stat{
+	statHeader       = &stat{name: "ledgers (header hash + parent link)", perLedger: true}
+	statLedgerHashes = &stat{name: "ledger_hashes rows (hash -> sequence)", perLedger: true}
+	statTxHash       = &stat{name: "transactions + ledger_transactions (tx hash)", perLedger: true}
+	statTxRead       = &stat{name: "transactions rows (hash, ledger_seq, date)"}
+	statAcctTx       = &stat{name: "account_tx rows (exist + tx hash)"}
+	statNFTTx        = &stat{name: "nf_token_transactions rows (exist + tx hash)"}
+	statNFT          = &stat{name: "nf_tokens rows (owner, is_burned)"}
+	statNFTURI       = &stat{name: "nf_token_uris rows (uri)"}
+	statIssuer       = &stat{name: "issuer_nf_tokens_v2 rows"}
+	statDiff         = &stat{name: "diff rows (keys in tx metadata)"}
+	statState        = &stat{
 		name:      "objects + successor/diff (state hash)",
 		perLedger: true,
 		cascadeNote: "In --diff mode a wrong ledger keeps every later ledger wrong until the bad key " +
 			"changes again: start investigating at the first wrong ledger.",
 	}
 
-	allStats = []*stat{statTxHash, statTxRead, statAcctTx, statNFTTx, statNFT, statNFTURI, statIssuer, statDiff, statState}
+	allStats = []*stat{statHeader, statLedgerHashes, statTxHash, statTxRead, statAcctTx, statNFTTx, statNFT, statNFTURI, statIssuer, statDiff, statState}
 
 	// Transactions touching more items than the tool inspects: only the first part was checked.
 	truncatedTxs atomic.Uint64
+
+	// Set by the --tx check: the last ledger and the hash its header fields hash to. Every checked header
+	// links to it, so it is the one value to compare with the real XRPL network.
+	anchorLedger uint64
+	anchorHash   string
 )
 
 // printSummary prints one line per check and an overall verdict. It returns true when nothing
@@ -93,6 +100,16 @@ func printSummary(from, to uint64) bool {
 		fmt.Println("NOTE: " + n)
 	}
 
+	// The header chain proves the headers link to each other, not that they are the real ones:
+	// that needs one hash from outside the database.
+	action := anchorHash != "" && statHeader.wrong.Load() == 0
+	if action {
+		fmt.Printf("ACTION: compare the last ledger with a public XRPL server (this tool only reads the database):\n")
+		fmt.Printf("  curl -s -X POST https://s1.ripple.com:51234/ -H 'Content-Type: application/json' -d '{\"method\":\"ledger\",\"params\":[{\"ledger_index\":%d}]}' | grep -o '\"ledger_hash\":\"[0-9A-F]*\"' | head -1\n", anchorLedger)
+		fmt.Printf("  must print \"ledger_hash\":\"%s\"\n", anchorHash)
+		fmt.Printf("  If it does, the stored headers of all checked ledgers are the real ones. If not, treat the result as FAIL.\n")
+	}
+
 	ok := totalWrong == 0 && complete && totalChecked > 0
 	switch {
 	case totalChecked == 0:
@@ -101,6 +118,8 @@ func printSummary(from, to uint64) bool {
 		fmt.Printf("RESULT: FAIL - %d of %d checked items are wrong. Search this log for \"Error:\" for details.\n", totalWrong, totalChecked)
 	case !complete:
 		fmt.Printf("RESULT: INCOMPLETE - %d items checked and all correct, but not every requested ledger was checked.\n", totalChecked)
+	case action:
+		fmt.Printf("RESULT: PASS - %d items checked, %d correct, 0 wrong (do the ACTION above too)\n", totalChecked, totalChecked)
 	default:
 		fmt.Printf("RESULT: PASS - %d items checked, %d correct, 0 wrong\n", totalChecked, totalChecked)
 	}

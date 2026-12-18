@@ -1,6 +1,6 @@
 package utils
 
-// #include "utils.h"
+// #include "utils.hpp"
 // #include <stdlib.h>
 import "C"
 import (
@@ -36,6 +36,51 @@ func GetLedgerHashFromLedgerHeader(blob []byte, size uint32) string {
 	return strings.ToUpper(hex.EncodeToString(cbytes))
 }
 
+type LedgerHeader struct {
+	Seq          uint32
+	CloseTime    uint32 // seconds since the XRPL epoch, what Clio writes to transactions.date
+	Hash         string // ledger hash stored after the header fields
+	ComputedHash string // ledger hash recomputed from the header fields
+	ParentHash   string
+	TxHash       string
+	StateHash    string
+}
+
+// ParseLedgerHeader parses a header blob from the ledgers table. ok is false if it cannot be parsed.
+func ParseLedgerHeader(blob []byte) (header LedgerHeader, ok bool) {
+	if len(blob) == 0 {
+		return header, false
+	}
+	const hashSize = 32
+	stored := make([]byte, hashSize)
+	computed := make([]byte, hashSize)
+	parent := make([]byte, hashSize)
+	tx := make([]byte, hashSize)
+	state := make([]byte, hashSize)
+	var seq, closeTime uint32
+	cblob := C.CBytes(blob)
+	parsed := C.ParseLedgerHeader((*C.char)(cblob), C.int(len(blob)),
+		(*C.uint)(unsafe.Pointer(&seq)), (*C.uint)(unsafe.Pointer(&closeTime)),
+		(*C.char)(unsafe.Pointer(&stored[0])), (*C.char)(unsafe.Pointer(&computed[0])),
+		(*C.char)(unsafe.Pointer(&parent[0])), (*C.char)(unsafe.Pointer(&tx[0])),
+		(*C.char)(unsafe.Pointer(&state[0])))
+	C.free(cblob)
+	if parsed == 0 {
+		return header, false
+	}
+	toHex := func(b []byte) string { return strings.ToUpper(hex.EncodeToString(b)) }
+	header = LedgerHeader{
+		Seq:          seq,
+		CloseTime:    closeTime,
+		Hash:         toHex(stored),
+		ComputedHash: toHex(computed),
+		ParentHash:   toHex(parent),
+		TxHash:       toHex(tx),
+		StateHash:    toHex(state),
+	}
+	return header, true
+}
+
 func GetAffectAccountsFromTx(tx []byte, txSize uint32, meta []byte, metaSize uint32, maxAccount uint32) ([][]byte, uint32) {
 	const accountSize = 20 // AccountId is 160 bits -> 20 bytes
 	cbytes := make([]byte, accountSize*maxAccount)
@@ -59,13 +104,15 @@ type NFTTxData struct {
 }
 
 type NFTData struct {
-	TxIdx     uint32
-	TokenId   []byte
-	Issuer    []byte
-	Taxon     uint32
-	UriExists bool
-	Uri       []byte
-	IsBurn    bool
+	TxIdx          uint32
+	TokenId        []byte
+	Issuer         []byte
+	Taxon          uint32
+	UriExists      bool
+	Uri            []byte
+	IsBurn         bool
+	OnlyUriChanged bool   // NFTokenModify: Clio writes only nf_token_uris for it
+	Owner          []byte // unset when OnlyUriChanged
 }
 
 func GetNFT(tx []byte, txSize uint32, meta []byte, metaSize uint32, maxCount uint32) ([]NFTTxData, []NFTData) {
@@ -83,12 +130,15 @@ func GetNFT(tx []byte, txSize uint32, meta []byte, metaSize uint32, maxCount uin
 	var uriLen uint32
 	var isBurn byte
 	var taxon uint32
+	var onlyUriChanged byte
+	owner := make([]byte, accountSize)
 	C.GetNFTFromTx((*C.char)(cTx), C.uint(txSize), (*C.char)(cMeta), C.uint(metaSize),
 		C.uint(maxCount), (*C.uint)(unsafe.Pointer(&count)),
 		(*C.uint)(unsafe.Pointer(&txIdx)), (*C.char)(unsafe.Pointer(&tokens[0])),
 		(*C.char)(unsafe.Pointer(&hasTokenChanged)), (*C.char)(unsafe.Pointer(&tokenChangedId[0])),
 		(*C.char)(unsafe.Pointer(&account[0])), (*C.char)(unsafe.Pointer(&uriExists)), (*C.uint)(unsafe.Pointer(&uriLen)),
-		(*C.char)(unsafe.Pointer(&isBurn)), (*C.uint)(unsafe.Pointer(&taxon)))
+		(*C.char)(unsafe.Pointer(&isBurn)), (*C.uint)(unsafe.Pointer(&taxon)),
+		(*C.char)(unsafe.Pointer(&onlyUriChanged)), (*C.char)(unsafe.Pointer(&owner[0])))
 
 	nftTxs := make([]NFTTxData, count)
 	for i := uint32(0); i < count; i++ {
@@ -103,6 +153,8 @@ func GetNFT(tx []byte, txSize uint32, meta []byte, metaSize uint32, maxCount uin
 		nft[0].IsBurn = isBurn == 1
 		nft[0].UriExists = uriExists == 1
 		nft[0].Taxon = taxon
+		nft[0].OnlyUriChanged = onlyUriChanged == 1
+		nft[0].Owner = owner
 		if nft[0].UriExists {
 			uri := make([]byte, uriLen)
 			if uriLen != 0 {
