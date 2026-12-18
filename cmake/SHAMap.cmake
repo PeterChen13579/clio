@@ -5,7 +5,6 @@ target_compile_features(SHAMap PUBLIC cxx_std_23)
 target_link_libraries(
     SHAMap
     PUBLIC Boost::boost
-    PUBLIC Boost::system
     PUBLIC OpenSSL::Crypto
     PUBLIC OpenSSL::SSL
     PUBLIC xrpl::libxrpl

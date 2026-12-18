@@ -71,6 +71,15 @@ macro(cgo_fetch_cflags_and_ldflags)
     set(LIB_PATHS "${CMAKE_LIBRARY_PATH}" "${CMAKE_BINARY_DIR}/src/etl")
     set(INCLUDES "${CMAKE_INCLUDE_PATH}")
 
+    # fmt's Debug library is libfmtd.a, so look it up instead of hardcoding -lfmt.
+    find_library(
+        CGO_FMT_LIBRARY
+        NAMES fmt fmtd
+        PATHS ${CMAKE_LIBRARY_PATH}
+        NO_DEFAULT_PATH
+        REQUIRED
+    )
+
     foreach(P ${LIB_PATHS})
         list(APPEND CGO_LDFLAGS "-L${P}")
     endforeach()
@@ -88,12 +97,13 @@ macro(cgo_fetch_cflags_and_ldflags)
         "-lclio_etl"
         "-lxrpl"
         "-lboost_stacktrace_basic" # used by Clio's ASSERT macro, pulled in through etl/NFTHelpers
-        "-lfmt"
+        "${CGO_FMT_LIBRARY}"
         "-led25519"
         "-lsecp256k1"
         "-lssl"
         "-lboost_thread"
         "-lcrypto"
+        "-lz" # conan OpenSSL is built with zlib
         "-ldl"
         "-lxxhash"
     )

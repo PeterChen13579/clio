@@ -118,7 +118,7 @@ std::shared_ptr<SHAMapTreeNode>
 SHAMapInnerNode::makeFullInner(Slice data, SHAMapHash const& hash, bool hashValid)
 {
     // A full inner node is serialized as 16 256-bit hashes, back to back:
-    if (data.size() != branchFactor * uint256::bytes)
+    if (data.size() != branchFactor * uint256::kBytes)
         Throw<std::runtime_error>("Invalid FI node");
 
     auto ret = std::make_shared<SHAMapInnerNode>(0, branchFactor);
@@ -149,7 +149,7 @@ SHAMapInnerNode::makeCompressedInner(Slice data)
 {
     // A compressed inner node is serialized as a series of 33 byte chunks,
     // representing a one byte "position" and a 256-bit hash:
-    constexpr std::size_t chunkSize = uint256::bytes + 1;
+    constexpr std::size_t chunkSize = uint256::kBytes + 1;
 
     if (auto const s = data.size(); (s % chunkSize != 0) || (s > chunkSize * branchFactor))
         Throw<std::runtime_error>("Invalid CI node");

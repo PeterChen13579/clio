@@ -41,6 +41,9 @@ class SHAMap {
     SHAMapType const type_;
     std::shared_ptr<ripple::SHAMapTreeNode> root_;
     std::uint32_t cowid_ = 1;
+    // This trimmed copy only ever builds maps in memory, so the state never leaves Modifying.
+    // Kept because the asserts carried over from rippled check it (they only compile in Debug).
+    SHAMapState state_ = SHAMapState::Modifying;
 
     using SharedPtrNodeStack = std::stack<std::pair<std::shared_ptr<SHAMapTreeNode>, SHAMapNodeID>>;
 
