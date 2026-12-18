@@ -1,22 +1,4 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
+#include "util/MockAssert.hpp"
 #include "util/Profiler.hpp"
 #include "util/async/Operation.hpp"
 #include "util/async/context/BasicExecutionContext.hpp"
@@ -32,12 +14,13 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace util::async;
 using ::testing::Types;
 
 template <typename T>
-struct ExecutionContextTests : public ::testing::Test {
+struct ExecutionContextTests : common::util::WithMockAssertNoThrow {
     using ExecutionContextType = T;
     ExecutionContextType ctx{2};
 
@@ -52,7 +35,8 @@ struct ExecutionContextTests : public ::testing::Test {
 template <typename T>
 using AsyncExecutionContextTests = ExecutionContextTests<T>;
 
-using ExecutionContextTypes = Types<CoroExecutionContext, PoolExecutionContext, SyncExecutionContext>;
+using ExecutionContextTypes =
+    Types<CoroExecutionContext, PoolExecutionContext, SyncExecutionContext>;
 using AsyncExecutionContextTypes = Types<CoroExecutionContext, PoolExecutionContext>;
 
 TYPED_TEST_CASE(ExecutionContextTests, ExecutionContextTypes);
@@ -66,14 +50,14 @@ TYPED_TEST(ExecutionContextTests, move)
 
 TYPED_TEST(ExecutionContextTests, execute)
 {
-    auto res = this->ctx.execute([]() { return 42; });
+    auto res = this->ctx.execute([] { return 42; });
     EXPECT_EQ(res.get().value(), 42);
 }
 
 TYPED_TEST(ExecutionContextTests, executeVoid)
 {
     auto value = 0;
-    auto res = this->ctx.execute([&value]() { value = 42; });
+    auto res = this->ctx.execute([&value] { value = 42; });
 
     res.wait();
     ASSERT_EQ(value, 42);
@@ -81,7 +65,7 @@ TYPED_TEST(ExecutionContextTests, executeVoid)
 
 TYPED_TEST(ExecutionContextTests, executeStdException)
 {
-    auto res = this->ctx.execute([]() { throw std::runtime_error("test"); });
+    auto res = this->ctx.execute([] { throw std::runtime_error("test"); });
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("test"));
@@ -90,7 +74,7 @@ TYPED_TEST(ExecutionContextTests, executeStdException)
 
 TYPED_TEST(ExecutionContextTests, executeUnknownException)
 {
-    auto res = this->ctx.execute([]() { throw 0; });
+    auto res = this->ctx.execute([] { throw 0; });
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("unknown"));
@@ -114,12 +98,13 @@ TYPED_TEST(ExecutionContextTests, executeWithTimeout)
 
 TYPED_TEST(ExecutionContextTests, timer)
 {
-    auto res =
-        this->ctx.scheduleAfter(std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
+    auto res = this->ctx.scheduleAfter(
+        std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
             if (not cancelled)
                 return 42;
             return 0;
-        });
+        }
+    );
 
     EXPECT_EQ(res.get().value(), 42);
 }
@@ -162,7 +147,7 @@ TYPED_TEST(ExecutionContextTests, timerAutoCancels)
     auto value = 0;
     std::binary_semaphore sem{0};
     {
-        auto res = this->ctx.scheduleAfter(
+        auto const res = this->ctx.scheduleAfter(
             std::chrono::milliseconds(1),
             [&value, &sem]([[maybe_unused]] auto stopRequested, auto cancelled) {
                 if (cancelled)
@@ -179,12 +164,13 @@ TYPED_TEST(ExecutionContextTests, timerAutoCancels)
 
 TYPED_TEST(ExecutionContextTests, timerStdException)
 {
-    auto res =
-        this->ctx.scheduleAfter(std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
+    auto res = this->ctx.scheduleAfter(
+        std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
             if (not cancelled)
                 throw std::runtime_error("test");
             return 0;
-        });
+        }
+    );
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("test"));
@@ -193,12 +179,13 @@ TYPED_TEST(ExecutionContextTests, timerStdException)
 
 TYPED_TEST(ExecutionContextTests, timerUnknownException)
 {
-    auto res =
-        this->ctx.scheduleAfter(std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
+    auto res = this->ctx.scheduleAfter(
+        std::chrono::milliseconds(1), []([[maybe_unused]] auto stopRequested, auto cancelled) {
             if (not cancelled)
                 throw 0;
             return 0;
-        });
+        }
+    );
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("unknown"));
@@ -209,17 +196,21 @@ TYPED_TEST(ExecutionContextTests, repeatingOperation)
 {
     auto const repeatDelay = std::chrono::milliseconds{1};
     auto const timeout = std::chrono::milliseconds{15};
-    auto callCount = 0uz;
+    std::atomic_size_t callCount = 0uz;
 
     auto res = this->ctx.executeRepeatedly(repeatDelay, [&] { ++callCount; });
-    auto timeSpent = util::timed([timeout] { std::this_thread::sleep_for(timeout); });  // calculate actual time spent
+    auto const timeSpent = util::timed([timeout] {
+        std::this_thread::sleep_for(timeout);
+    });  // calculate actual time spent
 
     res.abort();  // outside of the above stopwatch because it blocks and can take arbitrary time
     auto const expectedPureCalls = timeout.count() / repeatDelay.count();
     auto const expectedActualCount = timeSpent / repeatDelay.count();
 
     EXPECT_GE(callCount, expectedPureCalls / 2u);  // expect at least half of the scheduled calls
-    EXPECT_LE(callCount, expectedActualCount);     // never should be called more times than possible before timeout
+    EXPECT_LE(
+        callCount, expectedActualCount
+    );  // never should be called more times than possible before timeout
 }
 
 TYPED_TEST(ExecutionContextTests, repeatingOperationForceInvoke)
@@ -231,13 +222,39 @@ TYPED_TEST(ExecutionContextTests, repeatingOperationForceInvoke)
         if (--callCount == 0uz)
             unblock.release();
     });
-    for ([[maybe_unused]] auto unused : std::views::iota(0uz, callCount.load()))
+    for ([[maybe_unused]] auto const unused : std::views::iota(0uz, callCount.load()))
         res.invoke();
 
     unblock.acquire();
     res.abort();
 
     EXPECT_EQ(callCount, 0uz);
+}
+
+TYPED_TEST(ExecutionContextTests, submit)
+{
+    EXPECT_CLIO_ASSERT_FAIL(this->ctx.submit([] -> void { throw 0; }));
+
+    std::atomic_uint32_t count = 0;
+    std::binary_semaphore sem{0};
+
+    static constexpr auto kNumSubmissions = 1024;
+
+    for (auto i = 1; i <= kNumSubmissions; ++i) {
+        if (i == kNumSubmissions) {
+            this->ctx.submit([&count, &sem] {
+                ++count;
+                sem.release();
+            });
+        } else {
+            this->ctx.submit([&count] { ++count; });
+        }
+    }
+
+    sem.acquire();
+
+    // order is not guaranteed (see `strandSubmit` below)
+    ASSERT_EQ(count, static_cast<size_t>(kNumSubmissions));
 }
 
 TYPED_TEST(ExecutionContextTests, strandMove)
@@ -260,7 +277,7 @@ TYPED_TEST(ExecutionContextTests, strand)
 TYPED_TEST(ExecutionContextTests, strandStdException)
 {
     auto strand = this->ctx.makeStrand();
-    auto res = strand.execute([]() { throw std::runtime_error("test"); });
+    auto res = strand.execute([] { throw std::runtime_error("test"); });
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("test"));
@@ -270,7 +287,7 @@ TYPED_TEST(ExecutionContextTests, strandStdException)
 TYPED_TEST(ExecutionContextTests, strandUnknownException)
 {
     auto strand = this->ctx.makeStrand();
-    auto res = strand.execute([]() { throw 0; });
+    auto res = strand.execute([] { throw 0; });
 
     auto const err = res.get().error();
     EXPECT_TRUE(err.message.ends_with("unknown"));
@@ -301,14 +318,18 @@ TYPED_TEST(ExecutionContextTests, strandedRepeatingOperation)
     auto callCount = 0uz;
 
     auto res = strand.executeRepeatedly(repeatDelay, [&] { ++callCount; });
-    auto timeSpent = util::timed([timeout] { std::this_thread::sleep_for(timeout); });  // calculate actual time spent
+    auto const timeSpent = util::timed([timeout] {
+        std::this_thread::sleep_for(timeout);
+    });  // calculate actual time spent
 
     res.abort();  // outside of the above stopwatch because it blocks and can take arbitrary time
     auto const expectedPureCalls = timeout.count() / repeatDelay.count();
     auto const expectedActualCount = timeSpent / repeatDelay.count();
 
     EXPECT_GE(callCount, expectedPureCalls / 2u);  // expect at least half of the scheduled calls
-    EXPECT_LE(callCount, expectedActualCount);     // never should be called more times than possible before timeout
+    EXPECT_LE(
+        callCount, expectedActualCount
+    );  // never should be called more times than possible before timeout
 }
 
 TYPED_TEST(ExecutionContextTests, strandedRepeatingOperationForceInvoke)
@@ -321,7 +342,7 @@ TYPED_TEST(ExecutionContextTests, strandedRepeatingOperationForceInvoke)
         if (--callCount == 0uz)
             unblock.release();
     });
-    for ([[maybe_unused]] auto unused : std::views::iota(0uz, callCount))
+    for ([[maybe_unused]] auto const unused : std::views::iota(0uz, callCount))
         res.invoke();
 
     unblock.acquire();
@@ -330,13 +351,42 @@ TYPED_TEST(ExecutionContextTests, strandedRepeatingOperationForceInvoke)
     EXPECT_EQ(callCount, 0uz);
 }
 
+TYPED_TEST(ExecutionContextTests, strandSubmit)
+{
+    auto strand = this->ctx.makeStrand();
+    EXPECT_CLIO_ASSERT_FAIL(strand.submit([] -> void { throw 0; }));
+
+    std::vector<int> results;
+    std::binary_semaphore sem{0};
+
+    static constexpr auto kNumSubmissions = 1024;
+
+    for (auto i = 1; i <= kNumSubmissions; ++i) {
+        if (i == kNumSubmissions) {
+            strand.submit([&results, &sem, i] {
+                results.push_back(i);
+                sem.release();
+            });
+        } else {
+            strand.submit([&results, i] { results.push_back(i); });
+        }
+    }
+
+    sem.acquire();
+
+    ASSERT_EQ(results.size(), static_cast<size_t>(kNumSubmissions));
+    for (int i = 0; i < kNumSubmissions; ++i) {
+        EXPECT_EQ(results[i], i + 1);
+    }
+}
+
 TYPED_TEST(AsyncExecutionContextTests, executeAutoAborts)
 {
     auto value = 0;
     std::binary_semaphore sem{0};
 
     {
-        auto res = this->ctx.execute([&](auto stopRequested) {
+        auto const res = this->ctx.execute([&](auto stopRequested) {
             while (not stopRequested)
                 ;
             value = 42;
@@ -352,12 +402,14 @@ TYPED_TEST(AsyncExecutionContextTests, repeatingOperationAutoAborts)
 {
     auto const repeatDelay = std::chrono::milliseconds{1};
     auto const timeout = std::chrono::milliseconds{15};
-    auto callCount = 0uz;
+    std::atomic_size_t callCount = 0uz;
     auto timeSpentMs = 0u;
 
     {
-        auto res = this->ctx.executeRepeatedly(repeatDelay, [&] { ++callCount; });
-        timeSpentMs = util::timed([timeout] { std::this_thread::sleep_for(timeout); });  // calculate actual time spent
+        auto const res = this->ctx.executeRepeatedly(repeatDelay, [&] { ++callCount; });
+        timeSpentMs = util::timed([timeout] {
+            std::this_thread::sleep_for(timeout);
+        });  // calculate actual time spent
     }  // res goes out of scope and automatically aborts the repeating operation
 
     // double the delay so that if abort did not happen we will fail below expectations
@@ -367,7 +419,9 @@ TYPED_TEST(AsyncExecutionContextTests, repeatingOperationAutoAborts)
     auto const expectedActualCount = timeSpentMs / repeatDelay.count();
 
     EXPECT_GE(callCount, expectedPureCalls / 2u);  // expect at least half of the scheduled calls
-    EXPECT_LE(callCount, expectedActualCount);     // never should be called more times than possible before timeout
+    EXPECT_LE(
+        callCount, expectedActualCount + 1u
+    );  // at most 1 extra call from an in-flight post that raced with abort
 }
 
 using NoErrorHandlerSyncExecutionContext = BasicExecutionContext<
@@ -393,7 +447,9 @@ TEST(NoErrorHandlerSyncExecutionContextTests, executeStdExceptionInStrand)
 {
     auto ctx = NoErrorHandlerSyncExecutionContext{};
     auto strand = ctx.makeStrand();
-    EXPECT_THROW(strand.execute([] { throw std::runtime_error("test"); }).wait(), std::runtime_error);
+    EXPECT_THROW(
+        strand.execute([] { throw std::runtime_error("test"); }).wait(), std::runtime_error
+    );
 }
 
 TEST(NoErrorHandlerSyncExecutionContextTests, executeUnknownExceptionInStrand)

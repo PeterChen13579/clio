@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include <cstddef>
@@ -39,7 +20,7 @@ public:
         return &first_;
     }
 
-    std::string
+    [[nodiscard]] std::string
     book_base() const
     {
         return base_;
@@ -71,23 +52,23 @@ public:
 
 class FakeLedgerObject {
 public:
-    enum ModType : int { MODIFIED, DELETED };
+    enum class ModType : int { MODIFIED, DELETED };
 
 private:
     std::string key_;
     std::string data_;
     std::string predecessor_;
     std::string successor_;
-    ModType mod_ = MODIFIED;
+    ModType mod_ = ModType::MODIFIED;
 
 public:
-    ModType
+    [[nodiscard]] ModType
     mod_type() const
     {
         return mod_;
     }
 
-    std::string
+    [[nodiscard]] std::string
     key() const
     {
         return key_;
@@ -99,7 +80,7 @@ public:
         return &key_;
     }
 
-    std::string
+    [[nodiscard]] std::string
     data() const
     {
         return data_;
@@ -139,7 +120,7 @@ class FakeTransactionsList {
     std::size_t size_ = 0;
 
 public:
-    std::size_t
+    [[nodiscard]] std::size_t
     transactions_size() const
     {
         return size_;
@@ -150,7 +131,7 @@ class FakeObjectsList {
     std::size_t size_ = 0;
 
 public:
-    std::size_t
+    [[nodiscard]] std::size_t
     objects_size() const
     {
         return size_;
@@ -192,7 +173,7 @@ struct FakeFetchResponse {
         return {};
     }
 
-    bool
+    [[nodiscard]] bool
     object_neighbors_included() const
     {
         return objectNeighborsIncluded;
@@ -204,7 +185,7 @@ struct FakeFetchResponse {
         return &ledgerObjects;
     }
 
-    std::string
+    [[nodiscard]] std::string
     ledger_header() const
     {
         return ledgerHeader;

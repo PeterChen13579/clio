@@ -1,24 +1,6 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
+#include "data/LedgerCacheInterface.hpp"
 #include "rpc/Errors.hpp"
 #include "util/Assert.hpp"
 #include "util/Taggable.hpp"
@@ -26,6 +8,8 @@
 #include "util/log/Logger.hpp"
 #include "util/prometheus/Http.hpp"
 #include "web/AdminVerificationStrategy.hpp"
+#include "web/LoadWarning.hpp"
+#include "web/ProxyIpResolver.hpp"
 #include "web/SubscriptionContextInterface.hpp"
 #include "web/dosguard/DOSGuardInterface.hpp"
 #include "web/interface/Concepts.hpp"
@@ -62,7 +46,7 @@
 
 namespace web::impl {
 
-static auto constexpr kHEALTH_CHECK_HTML = R"html(
+static constexpr auto kHealthCheckHtml = R"html(
     <!DOCTYPE html>
     <html>
         <head><title>Test page for Clio</title></head>
@@ -70,7 +54,23 @@ static auto constexpr kHEALTH_CHECK_HTML = R"html(
     </html>
 )html";
 
-using tcp = boost::asio::ip::tcp;
+static constexpr auto kCacheCheckLoadedHtml = R"html(
+    <!DOCTYPE html>
+    <html>
+        <head><title>Cache state</title></head>
+        <body><h1>Cache state</h1><p>Cache is fully loaded</p></body>
+    </html>
+)html";
+
+static constexpr auto kCacheCheckNotLoadedHtml = R"html(
+    <!DOCTYPE html>
+    <html>
+        <head><title>Cache state</title></head>
+        <body><h1>Cache state</h1><p>Cache is not yet loaded</p></body>
+    </html>
+)html";
+
+using boost::asio::ip::tcp;
 
 /**
  * @brief This is the implementation class for http sessions
@@ -101,9 +101,10 @@ class HttpBase : public ConnectionBase {
             if (self.dead())
                 return;
 
-            // The lifetime of the message has to extend for the duration of the async operation so we use a shared_ptr
-            // to manage it.
-            auto sp = std::make_shared<http::message<IsRequest, Body, Fields>>(std::move(msg));
+            // The lifetime of the message has to extend for the duration of the async operation so
+            // we use a shared_ptr to manage it.
+            auto const sp =
+                std::make_shared<http::message<IsRequest, Body, Fields>>(std::move(msg));
 
             // Store a type-erased version of the shared pointer in the class to keep it alive.
             self.res_ = sp;
@@ -112,7 +113,9 @@ class HttpBase : public ConnectionBase {
             http::async_write(
                 self.derived().stream(),
                 *sp,
-                boost::beast::bind_front_handler(&HttpBase::onWrite, self.derived().shared_from_this(), sp->need_eof())
+                boost::beast::bind_front_handler(
+                    &HttpBase::onWrite, self.derived().shared_from_this(), sp->need_eof()
+                )
             );
         }
     };
@@ -120,12 +123,15 @@ class HttpBase : public ConnectionBase {
     std::shared_ptr<void> res_;
     SendLambda sender_;
     std::shared_ptr<AdminVerificationStrategy> adminVerification_;
+    std::shared_ptr<ProxyIpResolver> proxyIpResolver_;
+    bool isProxyConnection_ = false;
 
 protected:
     boost::beast::flat_buffer buffer_;
     http::request<http::string_body> req_;
     std::reference_wrapper<dosguard::DOSGuardInterface> dosGuard_;
     std::shared_ptr<HandlerType> const handler_;
+    std::reference_wrapper<data::LedgerCacheInterface const> cache_;
     util::Logger log_{"WebServer"};
     util::Logger perfLog_{"Performance"};
 
@@ -164,16 +170,20 @@ public:
         std::string const& ip,
         std::reference_wrapper<util::TagDecoratorFactory const> tagFactory,
         std::shared_ptr<AdminVerificationStrategy> adminVerification,
+        std::shared_ptr<ProxyIpResolver> proxyIpResolver,
         std::reference_wrapper<dosguard::DOSGuardInterface> dosGuard,
         std::shared_ptr<HandlerType> handler,
+        std::reference_wrapper<data::LedgerCacheInterface const> cache,
         boost::beast::flat_buffer buffer
     )
         : ConnectionBase(tagFactory, ip)
         , sender_(*this)
         , adminVerification_(std::move(adminVerification))
+        , proxyIpResolver_(std::move(proxyIpResolver))
         , buffer_(std::move(buffer))
         , dosGuard_(dosGuard)
         , handler_(std::move(handler))
+        , cache_(cache)
     {
         LOG(perfLog_.debug()) << tag() << "http session created";
         dosGuard_.get().increment(ip);
@@ -183,7 +193,7 @@ public:
     {
         LOG(perfLog_.debug()) << tag() << "http session closed";
         if (not upgraded)
-            dosGuard_.get().decrement(this->clientIp);
+            dosGuard_.get().decrement(clientIp_);
     }
 
     void
@@ -215,14 +225,46 @@ public:
         if (ec)
             return httpFail(ec, "read");
 
+        auto const updateClientIp = [&](std::string newIp) {
+            if (newIp == clientIp_)
+                return;
+            LOG(log_.info()) << tag()
+                             << "Detected a forwarded request from proxy. Resolved client ip: "
+                             << newIp;
+            dosGuard_.get().decrement(clientIp_);
+            clientIp_ = std::move(newIp);
+            dosGuard_.get().increment(clientIp_);
+        };
+
+        if (isProxyConnection_) {
+            if (auto resolvedIp = ProxyIpResolver::extractClientIp(req_); resolvedIp.has_value())
+                updateClientIp(std::move(*resolvedIp));
+        } else if (
+            auto resolvedIp = proxyIpResolver_->resolveClientIp(clientIp_, req_);
+            resolvedIp.has_value()
+        ) {
+            updateClientIp(std::move(*resolvedIp));
+            isProxyConnection_ = true;
+        }
+
         if (req_.method() == http::verb::get and req_.target() == "/health")
-            return sender_(httpResponse(http::status::ok, "text/html", kHEALTH_CHECK_HTML));
+            return sender_(httpResponse(http::status::ok, "text/html", kHealthCheckHtml));
+
+        if (req_.method() == http::verb::get and req_.target() == "/cache_state") {
+            if (cache_.get().isFull()) {
+                return sender_(httpResponse(http::status::ok, "text/html", kCacheCheckLoadedHtml));
+            }
+
+            return sender_(httpResponse(
+                http::status::service_unavailable, "text/html", kCacheCheckNotLoadedHtml
+            ));
+        }
 
         // Update isAdmin property of the connection
-        ConnectionBase::isAdmin_ = adminVerification_->isAdmin(req_, this->clientIp);
+        ConnectionBase::isAdmin_ = adminVerification_->isAdmin(req_, clientIp_);
 
         if (boost::beast::websocket::is_upgrade(req_)) {
-            if (dosGuard_.get().isOk(this->clientIp)) {
+            if (dosGuard_.get().isOk(clientIp_)) {
                 // Disable the timeout. The websocket::stream uses its own timeout settings.
                 boost::beast::get_lowest_layer(derived().stream()).expires_never();
 
@@ -230,17 +272,22 @@ public:
                 return derived().upgrade();
             }
 
-            return sender_(httpResponse(http::status::too_many_requests, "text/html", "Too many requests"));
+            return sender_(
+                httpResponse(http::status::too_many_requests, "text/html", "Too many requests")
+            );
         }
 
-        if (auto response = util::prometheus::handlePrometheusRequest(req_, isAdmin()); response.has_value())
+        if (auto response = util::prometheus::handlePrometheusRequest(req_, isAdmin());
+            response.has_value())
             return sender_(std::move(response.value()));
 
         if (req_.method() != http::verb::post) {
-            return sender_(httpResponse(http::status::bad_request, "text/html", "Expected a POST request"));
+            return sender_(
+                httpResponse(http::status::bad_request, "text/html", "Expected a POST request")
+            );
         }
 
-        LOG(log_.info()) << tag() << "Received request from ip = " << clientIp;
+        LOG(log_.info()) << tag() << "Received request from ip = " << clientIp_;
 
         try {
             (*handler_)(req_.body(), derived().shared_from_this());
@@ -248,7 +295,7 @@ public:
             return sender_(httpResponse(
                 http::status::internal_server_error,
                 "application/json",
-                boost::json::serialize(rpc::makeError(rpc::RippledError::rpcINTERNAL))
+                boost::json::serialize(rpc::makeError(rpc::XrpldError::RpcInternal))
             ));
         }
     }
@@ -259,29 +306,25 @@ public:
         sender_(httpResponse(
             http::status::service_unavailable,
             "text/plain",
-            boost::json::serialize(rpc::makeError(rpc::RippledError::rpcSLOW_DOWN))
+            boost::json::serialize(rpc::makeError(rpc::XrpldError::RpcSlowDown))
         ));
     }
 
     /**
-     * @brief Send a response to the client
-     * The message length will be added to the DOSGuard, if the limit is reached, a warning will be added to the
-     * response
+     * @copydoc web::ConnectionBase::send(std::string&&, http::status)
+     *
+     * @note The message length is added to the DOSGuard. If that puts the client over its limit
+     * and the body parses as a JSON object, a "load" warning is attached to it; bodies that are
+     * not JSON objects - the text/html error paths - are sent unchanged.
      */
     void
     send(std::string&& msg, http::status status = http::status::ok) override
     {
-        if (!dosGuard_.get().add(clientIp, msg.size())) {
-            auto jsonResponse = boost::json::parse(msg).as_object();
-            jsonResponse["warning"] = "load";
-            if (jsonResponse.contains("warnings") && jsonResponse["warnings"].is_array()) {
-                jsonResponse["warnings"].as_array().push_back(rpc::makeWarning(rpc::WarnRpcRateLimit));
-            } else {
-                jsonResponse["warnings"] = boost::json::array{rpc::makeWarning(rpc::WarnRpcRateLimit)};
+        if (!dosGuard_.get().add(clientIp_, msg.size())) {
+            if (auto const warned = withLoadWarning(msg); warned.has_value()) {
+                // Reserialize when we need to include this warning
+                msg = boost::json::serialize(*warned);
             }
-
-            // Reserialize when we need to include this warning
-            msg = boost::json::serialize(jsonResponse);
         }
         sender_(httpResponse(status, "application/json", std::move(msg)));
     }
@@ -311,7 +354,7 @@ public:
     }
 
 private:
-    http::response<http::string_body>
+    [[nodiscard]] http::response<http::string_body>
     httpResponse(http::status status, std::string contentType, std::string message) const
     {
         http::response<http::string_body> res{status, req_.version()};

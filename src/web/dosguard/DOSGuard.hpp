@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Mutex.hpp"
@@ -38,20 +19,21 @@
 #include <unordered_map>
 #include <unordered_set>
 
+/**
+ * @brief Denial of service protection: rate limiting, IP whitelisting and request weighting.
+ */
 namespace web::dosguard {
 
 /**
  * @brief A simple denial of service guard used for rate limiting.
- *
- * @tparam WhitelistHandlerType The type of the whitelist handler
  */
 class DOSGuard : public DOSGuardInterface {
     /**
      * @brief Accumulated state per IP, state will be reset accordingly
      */
     struct ClientState {
-        std::uint32_t transferredByte = 0; /**< Accumulated transferred byte */
-        std::uint32_t requestsCount = 0;   /**< Accumulated served requests count */
+        std::uint32_t transferredByte = 0;  ///< Accumulated transferred byte
+        std::uint32_t requestsCount = 0;    ///< Accumulated served requests count
     };
 
     struct State {
@@ -105,7 +87,7 @@ public:
     /**
      * @brief Increment connection count for the given ip address.
      *
-     * @param ip
+     * @param ip The ip address of the client opening a connection
      */
     void
     increment(std::string const& ip) noexcept override;
@@ -113,7 +95,7 @@ public:
     /**
      * @brief Decrement connection count for the given ip address.
      *
-     * @param ip
+     * @param ip The ip address of the client closing a connection
      */
     void
     decrement(std::string const& ip) noexcept override;
@@ -125,8 +107,8 @@ public:
      * the operation is no longer allowed and false is returned; true is
      * returned otherwise.
      *
-     * @param ip
-     * @param numObjects
+     * @param ip The ip address of the client
+     * @param numObjects The amount of usage to add (size in bytes of the transferred data)
      * @return true
      * @return false
      */
@@ -140,7 +122,7 @@ public:
      * the operation is no longer allowed and false is returned; true is
      * returned otherwise.
      *
-     * @param ip
+     * @param ip The ip address of the client
      * @param request The request as json object
      * @return true
      * @return false
@@ -149,7 +131,7 @@ public:
     request(std::string const& ip, boost::json::object const& request) override;
 
     /**
-     * @brief Instantly clears all fetch counters added by @see add(std::string const&, uint32_t).
+     * @brief Instantly clears all fetch counters added by @ref add(std::string const&, uint32_t).
      */
     void
     clear() noexcept override;

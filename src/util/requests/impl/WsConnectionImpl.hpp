@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/WithTimeout.hpp"
@@ -60,13 +41,15 @@ public:
     }
 
     std::expected<std::string, RequestError>
-    read(boost::asio::yield_context yield, std::optional<std::chrono::steady_clock::duration> timeout = std::nullopt)
-        override
+    read(
+        boost::asio::yield_context yield,
+        std::optional<std::chrono::steady_clock::duration> timeout = std::nullopt
+    ) override
     {
         boost::beast::error_code errorCode;
         boost::beast::flat_buffer buffer;
 
-        auto operation = [&](auto&& token) { ws_.async_read(buffer, token); };
+        auto const operation = [&](auto&& token) { ws_.async_read(buffer, token); };
         if (timeout) {
             errorCode = util::withTimeout(operation, yield[errorCode], *timeout);
         } else {
@@ -87,7 +70,9 @@ public:
     ) override
     {
         boost::beast::error_code errorCode;
-        auto operation = [&](auto&& token) { ws_.async_write(boost::asio::buffer(message), token); };
+        auto const operation = [&](auto&& token) {
+            ws_.async_write(boost::asio::buffer(message), token);
+        };
         if (timeout) {
             errorCode = util::withTimeout(operation, yield, *timeout);
         } else {
@@ -101,8 +86,10 @@ public:
     }
 
     std::optional<RequestError>
-    close(boost::asio::yield_context yield, std::chrono::steady_clock::duration const timeout = kDEFAULT_TIMEOUT)
-        override
+    close(
+        boost::asio::yield_context yield,
+        std::chrono::steady_clock::duration const timeout = kDefaultTimeout
+    ) override
     {
         // Set the timeout for closing the connection
         boost::beast::websocket::stream_base::timeout wsTimeout{};
@@ -118,8 +105,9 @@ public:
     }
 };
 
-using PlainWsConnection = WsConnectionImpl<boost::beast::websocket::stream<boost::beast::tcp_stream>>;
-using SslWsConnection =
-    WsConnectionImpl<boost::beast::websocket::stream<boost::beast::ssl_stream<boost::beast::tcp_stream>>>;
+using PlainWsConnection =
+    WsConnectionImpl<boost::beast::websocket::stream<boost::beast::tcp_stream>>;
+using SslWsConnection = WsConnectionImpl<
+    boost::beast::websocket::stream<boost::asio::ssl::stream<boost::beast::tcp_stream>>>;
 
 }  // namespace util::requests::impl

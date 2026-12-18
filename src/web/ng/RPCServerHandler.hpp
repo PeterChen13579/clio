@@ -1,26 +1,7 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
-#include "etlng/ETLServiceInterface.hpp"
+#include "etl/ETLServiceInterface.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/Factories.hpp"
 #include "rpc/JS.hpp"
@@ -32,6 +13,7 @@
 #include "util/Profiler.hpp"
 #include "util/Taggable.hpp"
 #include "util/log/Logger.hpp"
+#include "web/LoadWarning.hpp"
 #include "web/SubscriptionContextInterface.hpp"
 #include "web/dosguard/DOSGuardInterface.hpp"
 #include "web/ng/Connection.hpp"
@@ -48,6 +30,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <boost/system/system_error.hpp>
+#include <rpcspec/backends/BoostJson.hpp>
 #include <xrpl/protocol/jss.h>
 
 #include <chrono>
@@ -65,12 +48,14 @@ namespace web::ng {
  * @brief The server handler for RPC requests called by web server.
  *
  * Note: see @ref web::SomeServerHandler concept
+ *
+ * @tparam RPCEngineType The RPC engine type used to build and execute requests
  */
 template <typename RPCEngineType>
 class RPCServerHandler {
     std::shared_ptr<BackendInterface const> const backend_;
     std::shared_ptr<RPCEngineType> const rpcEngine_;
-    std::shared_ptr<etlng::ETLServiceInterface const> const etl_;
+    std::shared_ptr<etl::ETLServiceInterface const> const etl_;
     std::reference_wrapper<dosguard::DOSGuardInterface> dosguard_;
     util::TagDecoratorFactory const tagFactory_;
     rpc::impl::ProductionAPIVersionParser apiVersionParser_;  // can be injected if needed
@@ -92,7 +77,7 @@ public:
         util::config::ClioConfigDefinition const& config,
         std::shared_ptr<BackendInterface const> const& backend,
         std::shared_ptr<RPCEngineType> const& rpcEngine,
-        std::shared_ptr<etlng::ETLServiceInterface const> const& etl,
+        std::shared_ptr<etl::ETLServiceInterface const> const& etl,
         dosguard::DOSGuardInterface& dosguard
     )
         : backend_(backend)
@@ -134,9 +119,10 @@ public:
             [this,
              &request,
              &response,
-             &onTaskComplete = onTaskComplete.value(),
+             &onTaskComplete = *onTaskComplete,  // NOLINT(bugprone-unchecked-optional-access)
              &connectionMetadata,
-             subscriptionContext = std::move(subscriptionContext)](boost::asio::yield_context innerYield) mutable {
+             subscriptionContext =
+                 std::move(subscriptionContext)](boost::asio::yield_context innerYield) mutable {
                 try {
                     boost::system::error_code ec;
                     auto parsedRequest = boost::json::parse(request.message(), ec);
@@ -144,10 +130,11 @@ public:
                         rpcEngine_->notifyBadSyntax();
                         response = impl::ErrorHelper{request}.makeJsonParsingError();
                         if (ec.failed()) {
-                            LOG(log_.warn())
-                                << "Error parsing JSON: " << ec.message() << ". For request: " << request.message();
+                            LOG(log_.warn()) << "Error parsing JSON: " << ec.message()
+                                             << ". For request: " << request.message();
                         } else {
-                            LOG(log_.warn()) << "Received not a JSON object. For request: " << request.message();
+                            LOG(log_.warn())
+                                << "Received not a JSON object. For request: " << request.message();
                         }
                     } else {
                         auto parsedObject = std::move(parsedRequest).as_object();
@@ -155,10 +142,14 @@ public:
                         if (not dosguard_.get().request(connectionMetadata.ip(), parsedObject)) {
                             response = makeSlowDownResponse(request, parsedObject);
                         } else {
-                            LOG(perfLog_.debug()) << connectionMetadata.tag() << "Adding to work queue";
+                            LOG(perfLog_.debug())
+                                << connectionMetadata.tag() << "Adding to work queue";
 
-                            if (not connectionMetadata.wasUpgraded() and shouldReplaceParams(parsedObject))
-                                parsedObject[JS(params)] = boost::json::array({boost::json::object{}});
+                            if (not connectionMetadata.wasUpgraded() and
+                                shouldReplaceParams(parsedObject)) {
+                                parsedObject[JS(params)] =
+                                    boost::json::array({boost::json::object{}});
+                            }
 
                             response = handleRequest(
                                 innerYield,
@@ -170,7 +161,8 @@ public:
                         }
                     }
                 } catch (std::exception const& ex) {
-                    LOG(perfLog_.error()) << connectionMetadata.tag() << "Caught exception: " << ex.what();
+                    LOG(perfLog_.error())
+                        << connectionMetadata.tag() << "Caught exception: " << ex.what();
                     rpcEngine_->notifyInternalError();
                     response = impl::ErrorHelper{request}.makeInternalError();
                 }
@@ -183,7 +175,7 @@ public:
 
         if (not postSuccessful) {
             // onTaskComplete must be called to notify coroutineGroup that the foreign task is done
-            onTaskComplete->operator()();
+            (*onTaskComplete)();  // NOLINT(bugprone-unchecked-optional-access)
             rpcEngine_->notifyTooBusy();
             return impl::ErrorHelper{request}.makeTooBusyError();
         }
@@ -192,11 +184,19 @@ public:
         coroutineGroup.asyncWait(yield);
         ASSERT(response.has_value(), "Woke up coroutine without setting response");
 
+        // NOLINTBEGIN(bugprone-unchecked-optional-access)
         if (not dosguard_.get().add(connectionMetadata.ip(), response->message().size())) {
-            response->setMessage(makeLoadWarning(*response));
+            if (auto const warned = withLoadWarning(response->message()); warned.has_value()) {
+                response->setMessage(*warned);
+            } else {
+                LOG(log_.debug()) << connectionMetadata.tag()
+                                  << "Rate limit reached but the response body is not a JSON "
+                                     "object; sending it without a load warning";
+            }
         }
 
-        return std::move(response).value();
+        return *std::move(response);
+        // NOLINTEND(bugprone-unchecked-optional-access)
     }
 
 private:
@@ -209,7 +209,8 @@ private:
         SubscriptionContextPtr subscriptionContext
     )
     {
-        LOG(log_.info()) << connectionMetadata.tag() << (connectionMetadata.wasUpgraded() ? "ws" : "http")
+        LOG(log_.info()) << connectionMetadata.tag()
+                         << (connectionMetadata.wasUpgraded() ? "ws" : "http")
                          << " received request from work queue: " << util::removeSecret(request)
                          << " ip = " << connectionMetadata.ip();
 
@@ -223,7 +224,10 @@ private:
 
             auto const context = [&] {
                 if (connectionMetadata.wasUpgraded()) {
-                    ASSERT(subscriptionContext != nullptr, "Subscription context must exist for a WS connection");
+                    ASSERT(
+                        subscriptionContext != nullptr,
+                        "Subscription context must exist for a WS connection"
+                    );
                     return rpc::makeWsContext(
                         yield,
                         request,
@@ -248,44 +252,51 @@ private:
 
             if (!context) {
                 auto const err = context.error();
-                LOG(perfLog_.warn()) << connectionMetadata.tag() << "Could not create Web context: " << err;
-                LOG(log_.warn()) << connectionMetadata.tag() << "Could not create Web context: " << err;
+                LOG(perfLog_.warn())
+                    << connectionMetadata.tag() << "Could not create Web context: " << err;
+                LOG(log_.warn()) << connectionMetadata.tag()
+                                 << "Could not create Web context: " << err;
 
                 // we count all those as BadSyntax - as the WS path would.
-                // Although over HTTP these will yield a 400 status with a plain text response (for most).
+                // Although over HTTP these will yield a 400 status with a plain text response (for
+                // most).
                 rpcEngine_->notifyBadSyntax();
                 return impl::ErrorHelper(rawRequest, std::move(request)).makeError(err);
             }
 
-            auto [result, timeDiff] = util::timed([&]() { return rpcEngine_->buildResponse(*context); });
+            auto [result, timeDiff] =
+                util::timed([&] { return rpcEngine_->buildResponse(*context); });
 
-            auto us = std::chrono::duration<int, std::milli>(timeDiff);
+            auto const us = std::chrono::duration<int, std::milli>(timeDiff);
             rpc::logDuration(request, context->tag(), us);
 
             boost::json::object response;
 
             if (!result.response.has_value()) {
                 // note: error statuses are counted/notified in buildResponse itself
-                response = impl::ErrorHelper(rawRequest, request).composeError(result.response.error());
+                response =
+                    impl::ErrorHelper(rawRequest, request).composeError(result.response.error());
                 auto const responseStr = boost::json::serialize(response);
 
                 LOG(perfLog_.debug()) << context->tag() << "Encountered error: " << responseStr;
                 LOG(log_.debug()) << context->tag() << "Encountered error: " << responseStr;
             } else {
-                // This can still technically be an error. Clio counts forwarded requests as successful.
-                rpcEngine_->notifyComplete(context->method, us);
-
                 auto& json = result.response.value();
-                auto const isForwarded =
-                    json.contains("forwarded") && json.at("forwarded").is_bool() && json.at("forwarded").as_bool();
+                auto const isForwarded = json.contains("forwarded") &&
+                    json.at("forwarded").is_bool() && json.at("forwarded").as_bool();
+
+                // This can still technically be an error. Clio counts forwarded requests
+                // as successful.
+                rpcEngine_->notifyComplete(*context, us, isForwarded);
 
                 if (isForwarded)
                     json.erase("forwarded");
 
                 // if the result is forwarded - just use it as is
-                // if forwarded request has error, for http, error should be in "result"; for ws, error should
-                // be at top
-                if (isForwarded && (json.contains(JS(result)) || connectionMetadata.wasUpgraded())) {
+                // if forwarded request has error, for http, error should be in "result"; for ws,
+                // error should be at top
+                if (isForwarded &&
+                    (json.contains(JS(result)) || connectionMetadata.wasUpgraded())) {
                     for (auto const& [k, v] : json)
                         response.insert_or_assign(k, v);
                 } else {
@@ -311,16 +322,17 @@ private:
 
                     response[JS(type)] = JS(response);
                 } else {
-                    if (response.contains(JS(result)) && !response[JS(result)].as_object().contains(JS(error)))
+                    if (response.contains(JS(result)) &&
+                        !response[JS(result)].as_object().contains(JS(error)))
                         response[JS(result)].as_object()[JS(status)] = JS(success);
                 }
             }
 
             boost::json::array warnings = std::move(result.warnings);
-            warnings.emplace_back(rpc::makeWarning(rpc::WarnRpcClio));
+            warnings.emplace_back(rpc::makeWarning(rpc::WarningCode::WarnRpcClio));
 
             if (etl_->lastCloseAgeSeconds() >= 60)
-                warnings.emplace_back(rpc::makeWarning(rpc::WarnRpcOutdated));
+                warnings.emplace_back(rpc::makeWarning(rpc::WarningCode::WarnRpcOutdated));
 
             response["warnings"] = warnings;
             return Response{boost::beast::http::status::ok, response, rawRequest};
@@ -338,7 +350,7 @@ private:
     static Response
     makeSlowDownResponse(Request const& request, std::optional<boost::json::value> requestJson)
     {
-        auto error = rpc::makeError(rpc::RippledError::rpcSLOW_DOWN);
+        auto error = rpc::makeError(rpc::XrpldError::RpcSlowDown);
 
         if (not request.isHttp()) {
             try {
@@ -355,20 +367,7 @@ private:
         return web::ng::Response{boost::beast::http::status::service_unavailable, error, request};
     }
 
-    static boost::json::object
-    makeLoadWarning(Response const& response)
-    {
-        auto jsonResponse = boost::json::parse(response.message()).as_object();
-        jsonResponse["warning"] = "load";
-        if (jsonResponse.contains("warnings") && jsonResponse["warnings"].is_array()) {
-            jsonResponse["warnings"].as_array().push_back(rpc::makeWarning(rpc::WarnRpcRateLimit));
-        } else {
-            jsonResponse["warnings"] = boost::json::array{rpc::makeWarning(rpc::WarnRpcRateLimit)};
-        }
-        return jsonResponse;
-    }
-
-    bool
+    [[nodiscard]] bool
     shouldReplaceParams(boost::json::object const& req) const
     {
         auto const hasParams = req.contains(JS(params));
@@ -380,13 +379,15 @@ private:
         auto const paramsIsNull = hasParams and req.at(JS(params)).is_null();
         auto const arrayIsEmpty = paramsIsArray and req.at(JS(params)).as_array().empty();
         auto const arrayIsNotEmpty = paramsIsArray and not req.at(JS(params)).as_array().empty();
-        auto const firstArgIsNull = arrayIsNotEmpty and req.at(JS(params)).as_array().at(0).is_null();
-        auto const firstArgIsEmptyString = arrayIsNotEmpty and req.at(JS(params)).as_array().at(0).is_string() and
+        auto const firstArgIsNull =
+            arrayIsNotEmpty and req.at(JS(params)).as_array().at(0).is_null();
+        auto const firstArgIsEmptyString = arrayIsNotEmpty and
+            req.at(JS(params)).as_array().at(0).is_string() and
             req.at(JS(params)).as_array().at(0).as_string().empty();
 
-        // Note: all this compatibility dance is to match `rippled` as close as possible
-        return not hasParams or paramsIsEmptyString or paramsIsNull or paramsIsEmptyObject or arrayIsEmpty or
-            firstArgIsEmptyString or firstArgIsNull;
+        // Note: all this compatibility dance is to match `xrpld` as close as possible
+        return not hasParams or paramsIsEmptyString or paramsIsNull or paramsIsEmptyObject or
+            arrayIsEmpty or firstArgIsEmptyString or firstArgIsNull;
     }
 };
 

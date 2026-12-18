@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Taggable.hpp"
@@ -34,7 +15,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
+/**
+ * @brief The next generation web server implementation.
+ */
 namespace web::ng {
 
 /**
@@ -44,6 +29,7 @@ class ConnectionMetadata : public util::Taggable {
 protected:
     std::string ip_;  // client ip
     std::optional<bool> isAdmin_;
+    bool isProxyConnection_ = false;
 
 public:
     /**
@@ -59,7 +45,7 @@ public:
      *
      * @return true if the connection was upgraded.
      */
-    virtual bool
+    [[nodiscard]] virtual bool
     wasUpgraded() const = 0;
 
     /**
@@ -67,15 +53,46 @@ public:
      *
      * @return The ip of the client.
      */
-    std::string const&
+    [[nodiscard]] std::string const&
     ip() const;
+
+    /**
+     * @brief Set the ip of the client.
+     *
+     * @param newIp The new ip to set.
+     */
+    void
+    setIp(std::string newIp)
+    {
+        ip_ = std::move(newIp);
+    }
+
+    /**
+     * @brief Mark this connection as coming through a trusted proxy.
+     */
+    void
+    markAsProxyConnection()
+    {
+        isProxyConnection_ = true;
+    }
+
+    /**
+     * @brief Whether this connection was identified as coming through a trusted proxy.
+     *
+     * @return true if the connection is a proxy connection.
+     */
+    [[nodiscard]] bool
+    isProxyConnection() const
+    {
+        return isProxyConnection_;
+    }
 
     /**
      * @brief Get whether the client is an admin.
      *
      * @return true if the client is an admin.
      */
-    bool
+    [[nodiscard]] bool
     isAdmin() const;
 
     /**
@@ -104,9 +121,10 @@ protected:
 public:
     /**
      * @brief The default timeout for send, receive, and close operations.
-     * @note This value should be higher than forwarding timeout to not disconnect clients if rippled is slow.
+     * @note This value should be higher than forwarding timeout to not disconnect clients if
+     * xrpld is slow.
      */
-    static constexpr std::chrono::steady_clock::duration kDEFAULT_TIMEOUT = std::chrono::seconds{11};
+    static constexpr std::chrono::steady_clock::duration kDefaultTimeout = std::chrono::seconds{11};
 
     /**
      * @brief Construct a new Connection object
@@ -115,11 +133,15 @@ public:
      * @param buffer The buffer to use for reading and writing.
      * @param tagDecoratorFactory The factory for creating tag decorators.
      */
-    Connection(std::string ip, boost::beast::flat_buffer buffer, util::TagDecoratorFactory const& tagDecoratorFactory);
+    Connection(
+        std::string ip,
+        boost::beast::flat_buffer buffer,
+        util::TagDecoratorFactory const& tagDecoratorFactory
+    );
 
     /**
-     * @brief Get the timeout for send, receive, and close operations. For WebSocket connections, this is the ping
-     * interval.
+     * @brief Get the timeout for send, receive, and close operations. For WebSocket connections,
+     * this is the ping interval.
      *
      * @param newTimeout The new timeout to set.
      */
@@ -131,9 +153,9 @@ public:
      *
      * @param response The response to send.
      * @param yield The yield context.
-     * @return An error if the operation failed or nullopt if it succeeded.
+     * @return An error if the operation fails, otherwise nothing.
      */
-    virtual std::optional<Error>
+    virtual std::expected<void, Error>
     send(Response response, boost::asio::yield_context yield) = 0;
 
     /**

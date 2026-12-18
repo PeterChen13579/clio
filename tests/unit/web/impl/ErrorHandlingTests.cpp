@@ -1,24 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "rpc/Errors.hpp"
-#include "util/LoggerFixtures.hpp"
 #include "util/NameGenerator.hpp"
 #include "util/Taggable.hpp"
 #include "util/config/ConfigDefinition.hpp"
@@ -32,6 +11,7 @@
 #include <boost/json/serialize.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
 
 #include <memory>
 #include <optional>
@@ -41,10 +21,10 @@ using namespace web::impl;
 using namespace web;
 using namespace util::config;
 
-struct ErrorHandlingTests : NoLoggerFixture {
+struct ErrorHandlingTests : public virtual ::testing::Test {
 protected:
     util::TagDecoratorFactory tagFactory_{ClioConfigDefinition{
-        {"log_tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")},
+        {"log.tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")},
     }};
     std::string const clientIp_ = "some ip";
     ConnectionBaseStrictMockPtr connection_ =
@@ -58,14 +38,15 @@ struct ErrorHandlingComposeErrorTestBundle {
     boost::json::object expectedResult;
 };
 
-struct ErrorHandlingComposeErrorTest : ErrorHandlingTests,
-                                       testing::WithParamInterface<ErrorHandlingComposeErrorTestBundle> {};
+struct ErrorHandlingComposeErrorTest
+    : ErrorHandlingTests,
+      testing::WithParamInterface<ErrorHandlingComposeErrorTestBundle> {};
 
 TEST_P(ErrorHandlingComposeErrorTest, composeError)
 {
     connection_->upgraded = GetParam().connectionUpgraded;
     ErrorHelper const errorHelper{connection_, GetParam().request};
-    auto const result = errorHelper.composeError(rpc::RippledError::rpcNOT_READY);
+    auto const result = errorHelper.composeError(rpc::XrpldError::RpcNotReady);
     EXPECT_EQ(boost::json::serialize(result), boost::json::serialize(GetParam().expectedResult));
 }
 
@@ -121,7 +102,7 @@ INSTANTIATE_TEST_CASE_P(
                 {"request", {{"id", 1}, {"api_version", 2}}}}}}
          }}
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct ErrorHandlingSendErrorTestBundle {
@@ -133,14 +114,17 @@ struct ErrorHandlingSendErrorTestBundle {
 };
 
 struct ErrorHandlingSendErrorTest : ErrorHandlingTests,
-                                    testing::WithParamInterface<ErrorHandlingSendErrorTestBundle> {};
+                                    testing::WithParamInterface<ErrorHandlingSendErrorTestBundle> {
+};
 
 TEST_P(ErrorHandlingSendErrorTest, sendError)
 {
     connection_->upgraded = GetParam().connectionUpgraded;
     ErrorHelper const errorHelper{connection_};
 
-    EXPECT_CALL(*connection_, send(std::string{GetParam().expectedMessage}, GetParam().expectedStatus));
+    EXPECT_CALL(
+        *connection_, send(std::string{GetParam().expectedMessage}, GetParam().expectedStatus)
+    );
     errorHelper.sendError(GetParam().status);
 }
 
@@ -151,7 +135,7 @@ INSTANTIATE_TEST_CASE_P(
         ErrorHandlingSendErrorTestBundle{
             "UpgradedConnection",
             true,
-            rpc::Status{rpc::RippledError::rpcTOO_BUSY},
+            rpc::Status{rpc::XrpldError::RpcTooBusy},
             R"JSON({"error":"tooBusy","error_code":9,"error_message":"The server is too busy to help you now.","status":"error","type":"response"})JSON",
             boost::beast::http::status::ok
         },
@@ -191,14 +175,14 @@ INSTANTIATE_TEST_CASE_P(
             boost::beast::http::status::bad_request
         },
         ErrorHandlingSendErrorTestBundle{
-            "NotUpgradedConnection_RippledError",
+            "NotUpgradedConnection_XrpldError",
             false,
-            rpc::Status{rpc::RippledError::rpcTOO_BUSY},
+            rpc::Status{rpc::XrpldError::RpcTooBusy},
             R"JSON({"result":{"error":"tooBusy","error_code":9,"error_message":"The server is too busy to help you now.","status":"error","type":"response"}})JSON",
             boost::beast::http::status::bad_request
         },
     }),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_F(ErrorHandlingTests, sendInternalError)
@@ -286,7 +270,10 @@ TEST_F(ErrorHandlingTests, sendJsonParsingError_NotUpgradedConnection)
     ErrorHelper const errorHelper{connection_};
     EXPECT_CALL(
         *connection_,
-        send(std::string{"Unable to parse JSON from the request"}, boost::beast::http::status::bad_request)
+        send(
+            std::string{"Unable to parse JSON from the request"},
+            boost::beast::http::status::bad_request
+        )
     );
     errorHelper.sendJsonParsingError();
 }

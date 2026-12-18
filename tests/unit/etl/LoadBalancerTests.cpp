@@ -1,25 +1,8 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
+#include "etl/InitialLoadObserverInterface.hpp"
 #include "etl/LoadBalancer.hpp"
+#include "etl/LoadBalancerInterface.hpp"
+#include "etl/Models.hpp"
 #include "etl/Source.hpp"
-#include "rpc/Errors.hpp"
 #include "util/AsioContextTestFixture.hpp"
 #include "util/MockBackendTestFixture.hpp"
 #include "util/MockNetworkValidatedLedgers.hpp"
@@ -46,6 +29,7 @@
 #include <grpcpp/support/status.h>
 #include <gtest/gtest.h>
 #include <org/xrpl/rpc/v1/get_ledger.pb.h>
+#include <rpcspec/Errors.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -62,7 +46,9 @@ using namespace util::config;
 using testing::Return;
 using namespace util::prometheus;
 
-static constexpr auto kTWO_SOURCES_LEDGER_RESPONSE = R"JSON({
+namespace {
+
+constinit auto const kTwoSourcesLedgerResponse = R"JSON({
     "etl_sources": [
         {
             "ip": "127.0.0.1",
@@ -77,7 +63,7 @@ static constexpr auto kTWO_SOURCES_LEDGER_RESPONSE = R"JSON({
     ]
 })JSON";
 
-static constexpr auto kTHREE_SOURCES_LEDGER_RESPONSE = R"JSON({
+constinit auto const kThreeSourcesLedgerResponse = R"JSON({
     "etl_sources": [
         {
             "ip": "127.0.0.1",
@@ -97,26 +83,60 @@ static constexpr auto kTHREE_SOURCES_LEDGER_RESPONSE = R"JSON({
     ]
 })JSON";
 
-inline static ClioConfigDefinition
+inline ClioConfigDefinition
 getParseLoadBalancerConfig(boost::json::value val)
 {
-    ClioConfigDefinition config{
-        {{"forwarding.cache_timeout",
-          ConfigValue{ConfigType::Double}.defaultValue(0.0).withConstraint(gValidatePositiveDouble)},
-         {"forwarding.request_timeout",
-          ConfigValue{ConfigType::Double}.defaultValue(10.0).withConstraint(gValidatePositiveDouble)},
-         {"allow_no_etl", ConfigValue{ConfigType::Boolean}.defaultValue(false)},
-         {"etl_sources.[].ip", Array{ConfigValue{ConfigType::String}.optional().withConstraint(gValidateIp)}},
-         {"etl_sources.[].ws_port", Array{ConfigValue{ConfigType::String}.optional().withConstraint(gValidatePort)}},
-         {"etl_sources.[].grpc_port", Array{ConfigValue{ConfigType::String}.optional()}},
-         {"num_markers", ConfigValue{ConfigType::Integer}.optional().withConstraint(gValidateNumMarkers)}}
-    };
+    ClioConfigDefinition config{{
+        {
+            "forwarding.cache_timeout",
+            ConfigValue{ConfigType::Double}.defaultValue(0.0).withConstraint(
+                gValidatePositiveDouble
+            ),
+        },
+        {
+            "forwarding.request_timeout",
+            ConfigValue{ConfigType::Double}.defaultValue(10.0).withConstraint(
+                gValidatePositiveDouble
+            ),
+        },
+        {"allow_no_etl", ConfigValue{ConfigType::Boolean}.defaultValue(false)},
+        {
+            "etl_sources.[].ip",
+            Array{ConfigValue{ConfigType::String}.optional().withConstraint(gValidateIp)},
+        },
+        {
+            "etl_sources.[].ws_port",
+            Array{ConfigValue{ConfigType::String}.optional().withConstraint(gValidatePort)},
+        },
+        {"etl_sources.[].grpc_port", Array{ConfigValue{ConfigType::String}.optional()}},
+        {
+            "num_markers",
+            ConfigValue{ConfigType::Integer}.optional().withConstraint(gValidateNumMarkers),
+        },
+    }};
 
     auto const errors = config.parse(ConfigFileJson{val.as_object()});
-    [&]() { ASSERT_FALSE(errors.has_value()); }();
+    [&] { ASSERT_FALSE(errors.has_value()); }();
 
     return config;
 }
+
+struct InitialLoadObserverMock : etl::InitialLoadObserverInterface {
+    MOCK_METHOD(
+        void,
+        onInitialLoadGotMoreObjects,
+        (uint32_t, std::vector<etl::model::Object> const&, std::optional<std::string>),
+        (override)
+    );
+
+    void
+    onInitialLoadGotMoreObjects(uint32_t seq, std::vector<etl::model::Object> const& data)
+    {
+        onInitialLoadGotMoreObjects(seq, data, std::nullopt);
+    }
+};
+
+}  // namespace
 
 struct LoadBalancerConstructorTests : util::prometheus::WithPrometheus, MockBackendTestStrict {
     std::unique_ptr<LoadBalancer>
@@ -134,7 +154,9 @@ struct LoadBalancerConstructorTests : util::prometheus::WithPrometheus, MockBack
             subscriptionManager_,
             std::move(randomGenerator),
             networkManager_,
-            [this](auto&&... args) -> SourcePtr { return sourceFactory_(std::forward<decltype(args)>(args)...); }
+            [this](auto&&... args) -> SourcePtr {
+                return sourceFactory_(std::forward<decltype(args)>(args)...);
+            }
         );
     }
 
@@ -144,15 +166,15 @@ protected:
     StrictMockNetworkValidatedLedgersPtr networkManager_;
     StrictMockSourceFactory sourceFactory_{2};
     boost::asio::io_context ioContext_;
-    boost::json::value configJson_ = boost::json::parse(kTWO_SOURCES_LEDGER_RESPONSE);
+    boost::json::value configJson_ = boost::json::parse(kTwoSourcesLedgerResponse);
 };
 
 TEST_F(LoadBalancerConstructorTests, construct)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     makeLoadBalancer();
 }
@@ -160,11 +182,11 @@ TEST_F(LoadBalancerConstructorTests, construct)
 TEST_F(LoadBalancerConstructorTests, forwardingTimeoutPassedToSourceFactory)
 {
     auto const forwardingTimeout = 10;
-    configJson_.as_object()["forwarding"] = boost::json::object{{"timeout", float{forwardingTimeout}}};
+    configJson_.as_object()["forwarding"] =
+        boost::json::object{{"cache_timeout", float{forwardingTimeout}}};
     EXPECT_CALL(
         sourceFactory_,
         makeSource(
-            testing::_,
             testing::_,
             testing::_,
             testing::_,
@@ -176,9 +198,9 @@ TEST_F(LoadBalancerConstructorTests, forwardingTimeoutPassedToSourceFactory)
         )
     )
         .Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     makeLoadBalancer();
 }
@@ -186,19 +208,19 @@ TEST_F(LoadBalancerConstructorTests, forwardingTimeoutPassedToSourceFactory)
 TEST_F(LoadBalancerConstructorTests, fetchETLState_AllSourcesFail)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled)
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled)
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
     EXPECT_THROW({ makeLoadBalancer(); }, std::logic_error);
 }
 
 TEST_F(LoadBalancerConstructorTests, fetchETLState_AllSourcesReturnError)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled)
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
         .WillOnce(Return(boost::json::object{{"error", "some error"}}));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled)
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
         .WillOnce(Return(boost::json::object{{"error", "some error"}}));
     EXPECT_THROW({ makeLoadBalancer(); }, std::logic_error);
 }
@@ -206,9 +228,9 @@ TEST_F(LoadBalancerConstructorTests, fetchETLState_AllSourcesReturnError)
 TEST_F(LoadBalancerConstructorTests, fetchETLState_Source1Fails0OK)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled)
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     makeLoadBalancer();
@@ -217,9 +239,9 @@ TEST_F(LoadBalancerConstructorTests, fetchETLState_Source1Fails0OK)
 TEST_F(LoadBalancerConstructorTests, fetchETLState_Source0Fails1OK)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled)
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     makeLoadBalancer();
@@ -227,22 +249,26 @@ TEST_F(LoadBalancerConstructorTests, fetchETLState_Source0Fails1OK)
 
 TEST_F(LoadBalancerConstructorTests, fetchETLState_DifferentNetworkID)
 {
-    auto const source1Json = boost::json::parse(R"JSON({"result": {"info": {"network_id": 0}}})JSON");
-    auto const source2Json = boost::json::parse(R"JSON({"result": {"info": {"network_id": 1}}})JSON");
+    auto const source1Json =
+        boost::json::parse(R"JSON({"result": {"info": {"network_id": 0}}})JSON");
+    auto const source2Json =
+        boost::json::parse(R"JSON({"result": {"info": {"network_id": 1}}})JSON");
 
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(source1Json.as_object()));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(source2Json.as_object()));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+        .WillOnce(Return(source1Json.as_object()));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+        .WillOnce(Return(source2Json.as_object()));
     EXPECT_THROW({ makeLoadBalancer(); }, std::logic_error);
 }
 
 TEST_F(LoadBalancerConstructorTests, fetchETLState_AllSourcesFailButAllowNoEtlIsTrue)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled)
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
 
     configJson_.as_object()["allow_no_etl"] = true;
@@ -251,12 +277,16 @@ TEST_F(LoadBalancerConstructorTests, fetchETLState_AllSourcesFailButAllowNoEtlIs
 
 TEST_F(LoadBalancerConstructorTests, fetchETLState_DifferentNetworkIDButAllowNoEtlIsTrue)
 {
-    auto const source1Json = boost::json::parse(R"JSON({"result": {"info": {"network_id": 0}}})JSON");
-    auto const source2Json = boost::json::parse(R"JSON({"result": {"info": {"network_id": 1}}})JSON");
+    auto const source1Json =
+        boost::json::parse(R"JSON({"result": {"info": {"network_id": 0}}})JSON");
+    auto const source2Json =
+        boost::json::parse(R"JSON({"result": {"info": {"network_id": 1}}})JSON");
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(source1Json.as_object()));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+        .WillOnce(Return(source1Json.as_object()));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(source2Json.as_object()));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+        .WillOnce(Return(source2Json.as_object()));
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
 
     configJson_.as_object()["allow_no_etl"] = true;
@@ -267,9 +297,11 @@ struct LoadBalancerOnConnectHookTests : LoadBalancerConstructorTests {
     LoadBalancerOnConnectHookTests()
     {
         EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(1), run);
         loadBalancer_ = makeLoadBalancer();
     }
@@ -400,14 +432,17 @@ struct LoadBalancer3SourcesTests : LoadBalancerConstructorTests {
     LoadBalancer3SourcesTests()
     {
         sourceFactory_.setSourcesNumber(3);
-        configJson_ = boost::json::parse(kTHREE_SOURCES_LEDGER_RESPONSE);
+        configJson_ = boost::json::parse(kThreeSourcesLedgerResponse);
 
         EXPECT_CALL(sourceFactory_, makeSource).Times(3);
-        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(1), run);
-        EXPECT_CALL(sourceFactory_.sourceAt(2), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(2), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(2), run);
         loadBalancer_ = makeLoadBalancer();
     }
@@ -439,51 +474,73 @@ struct LoadBalancerLoadInitialLedgerTests : LoadBalancerOnConnectHookTests {
 protected:
     uint32_t const sequence_ = 123;
     uint32_t const numMarkers_ = 16;
-    std::pair<std::vector<std::string>, bool> const response_ = {{"1", "2", "3"}, true};
+    InitialLedgerLoadResult const response_{std::vector<std::string>{"1", "2", "3"}};
+    testing::StrictMock<InitialLoadObserverMock> observer_;
 };
 
 TEST_F(LoadBalancerLoadInitialLedgerTests, load)
 {
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_)).WillOnce(Return(response_));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(response_));
 
-    EXPECT_EQ(loadBalancer_->loadInitialLedger(sequence_), response_.first);
+    EXPECT_EQ(
+        loadBalancer_->loadInitialLedger(sequence_, observer_, std::chrono::milliseconds{1}),
+        response_.value()
+    );
 }
 
 TEST_F(LoadBalancerLoadInitialLedgerTests, load_source0DoesntHaveLedger)
 {
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(false));
     EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_)).WillOnce(Return(response_));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(response_));
 
-    EXPECT_EQ(loadBalancer_->loadInitialLedger(sequence_), response_.first);
+    EXPECT_EQ(
+        loadBalancer_->loadInitialLedger(sequence_, observer_, std::chrono::milliseconds{1}),
+        response_.value()
+    );
 }
 
 TEST_F(LoadBalancerLoadInitialLedgerTests, load_bothSourcesDontHaveLedger)
 {
-    EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).Times(2).WillRepeatedly(Return(false));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(false)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_)).WillOnce(Return(response_));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_))
+        .Times(2)
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_))
+        .WillOnce(Return(false))
+        .WillOnce(Return(true));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(response_));
 
-    EXPECT_EQ(loadBalancer_->loadInitialLedger(sequence_, std::chrono::milliseconds{1}), response_.first);
+    EXPECT_EQ(
+        loadBalancer_->loadInitialLedger(sequence_, observer_, std::chrono::milliseconds{1}),
+        response_.value()
+    );
 }
 
 TEST_F(LoadBalancerLoadInitialLedgerTests, load_source0ReturnsStatusFalse)
 {
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_))
-        .WillOnce(Return(std::make_pair(std::vector<std::string>{}, false)));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(std::unexpected{InitialLedgerLoadError::Errored}));
     EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_)).WillOnce(Return(response_));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(response_));
 
-    EXPECT_EQ(loadBalancer_->loadInitialLedger(sequence_), response_.first);
+    EXPECT_EQ(
+        loadBalancer_->loadInitialLedger(sequence_, observer_, std::chrono::milliseconds{1}),
+        response_.value()
+    );
 }
 
 struct LoadBalancerLoadInitialLedgerCustomNumMarkersTests : LoadBalancerConstructorTests {
 protected:
     uint32_t const numMarkers_ = 16;
     uint32_t const sequence_ = 123;
-    std::pair<std::vector<std::string>, bool> const response_ = {{"1", "2", "3"}, true};
+    InitialLedgerLoadResult const response_{std::vector<std::string>{"1", "2", "3"}};
+    testing::StrictMock<InitialLoadObserverMock> observer_;
 };
 
 TEST_F(LoadBalancerLoadInitialLedgerCustomNumMarkersTests, loadInitialLedger)
@@ -491,16 +548,20 @@ TEST_F(LoadBalancerLoadInitialLedgerCustomNumMarkersTests, loadInitialLedger)
     configJson_.as_object()["num_markers"] = numMarkers_;
 
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
-    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld).WillOnce(Return(boost::json::object{}));
     EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     auto loadBalancer = makeLoadBalancer();
 
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_)).WillOnce(Return(response_));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), loadInitialLedger(sequence_, numMarkers_, testing::_))
+        .WillOnce(Return(response_));
 
-    EXPECT_EQ(loadBalancer->loadInitialLedger(sequence_), response_.first);
+    EXPECT_EQ(
+        loadBalancer->loadInitialLedger(sequence_, observer_, std::chrono::milliseconds{1}),
+        response_.value()
+    );
 }
 
 struct LoadBalancerFetchLegerTests : LoadBalancerOnConnectHookTests {
@@ -520,10 +581,14 @@ protected:
 TEST_F(LoadBalancerFetchLegerTests, fetch)
 {
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(response_));
 
-    EXPECT_TRUE(loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value());
+    EXPECT_TRUE(
+        loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value()
+    );
 }
 
 TEST_F(LoadBalancerFetchLegerTests, fetch_Source0ReturnsBadStatus)
@@ -532,14 +597,20 @@ TEST_F(LoadBalancerFetchLegerTests, fetch_Source0ReturnsBadStatus)
     source0Response.first = grpc::Status::CANCELLED;
 
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(source0Response));
 
     EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(response_));
 
-    EXPECT_TRUE(loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value());
+    EXPECT_TRUE(
+        loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value()
+    );
 }
 
 TEST_F(LoadBalancerFetchLegerTests, fetch_Source0ReturnsNotValidated)
@@ -548,14 +619,20 @@ TEST_F(LoadBalancerFetchLegerTests, fetch_Source0ReturnsNotValidated)
     source0Response.second.set_validated(false);
 
     EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(source0Response));
 
     EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(response_));
 
-    EXPECT_TRUE(loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value());
+    EXPECT_TRUE(
+        loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_).has_value()
+    );
 }
 
 TEST_F(LoadBalancerFetchLegerTests, fetch_bothSourcesFail)
@@ -563,25 +640,36 @@ TEST_F(LoadBalancerFetchLegerTests, fetch_bothSourcesFail)
     auto badResponse = response_;
     badResponse.second.set_validated(false);
 
-    EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_)).Times(2).WillRepeatedly(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(sourceFactory_.sourceAt(0), hasLedger(sequence_))
+        .Times(2)
+        .WillRepeatedly(Return(true));
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(badResponse))
         .WillOnce(Return(response_));
 
     EXPECT_CALL(sourceFactory_.sourceAt(1), hasLedger(sequence_)).WillOnce(Return(true));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_))
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(1), fetchLedger(sequence_, getObjects_, getObjectNeighbors_)
+    )
         .WillOnce(Return(badResponse));
 
-    EXPECT_TRUE(loadBalancer_->fetchLedger(sequence_, getObjects_, getObjectNeighbors_, std::chrono::milliseconds{1})
-                    .has_value());
+    EXPECT_TRUE(
+        loadBalancer_
+            ->fetchLedger(sequence_, getObjects_, getObjectNeighbors_, std::chrono::milliseconds{1})
+            .has_value()
+    );
 }
 
-struct LoadBalancerForwardToRippledTests : LoadBalancerConstructorTests, SyncAsioContextTest {
-    LoadBalancerForwardToRippledTests()
+struct LoadBalancerForwardToXrpldTests : LoadBalancerConstructorTests, SyncAsioContextTest {
+    LoadBalancerForwardToXrpldTests()
     {
-        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(0), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(0), run);
-        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToRippled).WillOnce(Return(boost::json::object{}));
+        EXPECT_CALL(sourceFactory_.sourceAt(1), forwardToXrpld)
+            .WillOnce(Return(boost::json::object{}));
         EXPECT_CALL(sourceFactory_.sourceAt(1), run);
     }
 
@@ -591,59 +679,60 @@ protected:
     boost::json::object const response_{{"response", "other_value"}};
 };
 
-TEST_F(LoadBalancerForwardToRippledTests, forward)
+TEST_F(LoadBalancerForwardToXrpldTests, forward)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kADMIN_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kAdminForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request_, clientIP_, true, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request_, clientIP_, true, yield), response_);
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, forwardWithXUserHeader)
+TEST_F(LoadBalancerForwardToXrpldTests, forwardWithXUserHeader)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request_, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request_, clientIP_, false, yield), response_);
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, source0Fails)
+TEST_F(LoadBalancerForwardToXrpldTests, source0Fails)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
     EXPECT_CALL(
         sourceFactory_.sourceAt(1),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request_, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request_, clientIP_, false, yield), response_);
     });
 }
 
-struct LoadBalancerForwardToRippledPrometheusTests : LoadBalancerForwardToRippledTests, WithMockPrometheus {};
+struct LoadBalancerForwardToXrpldPrometheusTests : LoadBalancerForwardToXrpldTests,
+                                                   WithMockPrometheus {};
 
-TEST_F(LoadBalancerForwardToRippledPrometheusTests, forwardingCacheEnabled)
+TEST_F(LoadBalancerForwardToXrpldPrometheusTests, forwardingCacheEnabled)
 {
     configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
@@ -662,19 +751,51 @@ TEST_F(LoadBalancerForwardToRippledPrometheusTests, forwardingCacheEnabled)
 
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledPrometheusTests, source0Fails)
+TEST_F(LoadBalancerForwardToXrpldPrometheusTests, forwardingCacheBypassedForNonBareRequest)
+{
+    configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
+    EXPECT_CALL(sourceFactory_, makeSource).Times(2);
+    auto loadBalancer = makeLoadBalancer();
+
+    auto const nonBareRequest = boost::json::object{{"command", "server_info"}, {"counters", true}};
+
+    auto& cacheHitCounter = makeMock<CounterInt>("forwarding_cache_hit_counter", "");
+    auto& cacheMissCounter = makeMock<CounterInt>("forwarding_cache_miss_counter", "");
+    auto& successDurationCounter =
+        makeMock<CounterInt>("forwarding_duration_milliseconds_counter", "{status=\"success\"}");
+
+    EXPECT_CALL(cacheMissCounter, add(1)).Times(2);
+    EXPECT_CALL(cacheHitCounter, add(testing::_)).Times(0);
+    EXPECT_CALL(successDurationCounter, add(testing::_)).Times(2);
+
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0),
+        forwardToXrpld(
+            nonBareRequest, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_
+        )
+    )
+        .Times(2)
+        .WillRepeatedly(Return(response_));
+
+    runSpawn([&](boost::asio::yield_context yield) {
+        EXPECT_EQ(loadBalancer->forwardToXrpld(nonBareRequest, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(nonBareRequest, clientIP_, false, yield), response_);
+    });
+}
+
+TEST_F(LoadBalancerForwardToXrpldPrometheusTests, source0Fails)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
@@ -683,7 +804,8 @@ TEST_F(LoadBalancerForwardToRippledPrometheusTests, source0Fails)
     auto& retriesCounter = makeMock<CounterInt>("forwarding_retries_counter", "");
     auto& successDurationCounter =
         makeMock<CounterInt>("forwarding_duration_milliseconds_counter", "{status=\"success\"}");
-    auto& failDurationCounter = makeMock<CounterInt>("forwarding_duration_milliseconds_counter", "{status=\"fail\"}");
+    auto& failDurationCounter =
+        makeMock<CounterInt>("forwarding_duration_milliseconds_counter", "{status=\"fail\"}");
 
     EXPECT_CALL(cacheMissCounter, add(1));
     EXPECT_CALL(retriesCounter, add(1));
@@ -692,92 +814,120 @@ TEST_F(LoadBalancerForwardToRippledPrometheusTests, source0Fails)
 
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlConnectionError}));
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingConnectionError}));
     EXPECT_CALL(
         sourceFactory_.sourceAt(1),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request_, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request_, clientIP_, false, yield), response_);
     });
 }
 
-struct LoadBalancerForwardToRippledErrorTestBundle {
+TEST_F(LoadBalancerForwardToXrpldPrometheusTests, adminRequestAlwaysCacheMiss)
+{
+    configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
+    EXPECT_CALL(sourceFactory_, makeSource).Times(2);
+    auto loadBalancer = makeLoadBalancer();
+
+    auto const request = boost::json::object{{"command", "server_info"}};
+
+    auto& cacheMissCounter = makeMock<CounterInt>("forwarding_cache_miss_counter", "");
+    auto& successDurationCounter =
+        makeMock<CounterInt>("forwarding_duration_milliseconds_counter", "{status=\"success\"}");
+
+    EXPECT_CALL(cacheMissCounter, add(1)).Times(2);
+    EXPECT_CALL(successDurationCounter, add(testing::_)).Times(2);
+
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0),
+        forwardToXrpld(request, clientIP_, LoadBalancer::kAdminForwardingXUserValue, testing::_)
+    )
+        .Times(2)
+        .WillRepeatedly(Return(response_));
+
+    runSpawn([&](boost::asio::yield_context yield) {
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, true, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, true, yield), response_);
+    });
+}
+
+struct LoadBalancerForwardToXrpldErrorTestBundle {
     std::string testName;
     rpc::ClioError firstSourceError;
     rpc::ClioError secondSourceError;
     rpc::CombinedError responseExpectedError;
 };
 
-struct LoadBalancerForwardToRippledErrorTests
-    : LoadBalancerForwardToRippledTests,
-      testing::WithParamInterface<LoadBalancerForwardToRippledErrorTestBundle> {};
+struct LoadBalancerForwardToXrpldErrorTests
+    : LoadBalancerForwardToXrpldTests,
+      testing::WithParamInterface<LoadBalancerForwardToXrpldErrorTestBundle> {};
 
 INSTANTIATE_TEST_SUITE_P(
-    LoadBalancerForwardToRippledErrorTests,
-    LoadBalancerForwardToRippledErrorTests,
+    LoadBalancerForwardToXrpldErrorTests,
+    LoadBalancerForwardToXrpldErrorTests,
     testing::Values(
-        LoadBalancerForwardToRippledErrorTestBundle{
+        LoadBalancerForwardToXrpldErrorTestBundle{
             "ConnectionError_RequestError",
-            rpc::ClioError::EtlConnectionError,
-            rpc::ClioError::EtlRequestError,
-            rpc::ClioError::EtlRequestError
+            rpc::ClioError::RpcForwardingConnectionError,
+            rpc::ClioError::RpcForwardingRequestError,
+            rpc::ClioError::RpcForwardingRequestError
         },
-        LoadBalancerForwardToRippledErrorTestBundle{
+        LoadBalancerForwardToXrpldErrorTestBundle{
             "RequestError_RequestTimeout",
-            rpc::ClioError::EtlRequestError,
-            rpc::ClioError::EtlRequestTimeout,
-            rpc::ClioError::EtlRequestTimeout
+            rpc::ClioError::RpcForwardingRequestError,
+            rpc::ClioError::RpcForwardingTimeout,
+            rpc::ClioError::RpcForwardingTimeout
         },
-        LoadBalancerForwardToRippledErrorTestBundle{
+        LoadBalancerForwardToXrpldErrorTestBundle{
             "RequestTimeout_InvalidResponse",
-            rpc::ClioError::EtlRequestTimeout,
-            rpc::ClioError::EtlInvalidResponse,
-            rpc::ClioError::EtlInvalidResponse
+            rpc::ClioError::RpcForwardingTimeout,
+            rpc::ClioError::RpcForwardingInvalidResponse,
+            rpc::ClioError::RpcForwardingInvalidResponse
         },
-        LoadBalancerForwardToRippledErrorTestBundle{
+        LoadBalancerForwardToXrpldErrorTestBundle{
             "BothRequestTimeout",
-            rpc::ClioError::EtlRequestTimeout,
-            rpc::ClioError::EtlRequestTimeout,
-            rpc::ClioError::EtlRequestTimeout
+            rpc::ClioError::RpcForwardingTimeout,
+            rpc::ClioError::RpcForwardingTimeout,
+            rpc::ClioError::RpcForwardingTimeout
         },
-        LoadBalancerForwardToRippledErrorTestBundle{
+        LoadBalancerForwardToXrpldErrorTestBundle{
             "InvalidResponse_RequestError",
-            rpc::ClioError::EtlInvalidResponse,
-            rpc::ClioError::EtlRequestError,
-            rpc::ClioError::EtlInvalidResponse
+            rpc::ClioError::RpcForwardingInvalidResponse,
+            rpc::ClioError::RpcForwardingRequestError,
+            rpc::ClioError::RpcForwardingInvalidResponse
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
-TEST_P(LoadBalancerForwardToRippledErrorTests, bothSourcesFail)
+TEST_P(LoadBalancerForwardToXrpldErrorTests, bothSourcesFail)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(std::unexpected{GetParam().firstSourceError}));
     EXPECT_CALL(
         sourceFactory_.sourceAt(1),
-        forwardToRippled(request_, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request_, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(std::unexpected{GetParam().secondSourceError}));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        auto const response = loadBalancer->forwardToRippled(request_, clientIP_, false, yield);
+        auto const response = loadBalancer->forwardToXrpld(request_, clientIP_, false, yield);
         ASSERT_FALSE(response);
         EXPECT_EQ(response.error(), GetParam().responseExpectedError);
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, forwardingCacheEnabled)
+TEST_F(LoadBalancerForwardToXrpldTests, forwardingCacheEnabled)
 {
     configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
@@ -787,24 +937,71 @@ TEST_F(LoadBalancerForwardToRippledTests, forwardingCacheEnabled)
 
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, forwardingCacheDisabledOnLedgerClosedHookCalled)
+TEST_F(LoadBalancerForwardToXrpldTests, adminRequestBypassesForwardingCache)
 {
+    configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
+
+    auto const request = boost::json::object{{"command", "server_info"}};
+
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0),
+        forwardToXrpld(request, clientIP_, LoadBalancer::kAdminForwardingXUserValue, testing::_)
+    )
+        .Times(2)
+        .WillRepeatedly(Return(response_));
+
+    runSpawn([&](boost::asio::yield_context yield) {
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, true, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, true, yield), response_);
+    });
+}
+
+TEST_F(LoadBalancerForwardToXrpldTests, adminResponseNotCachedForSubsequentUserRequest)
+{
+    configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
+    EXPECT_CALL(sourceFactory_, makeSource).Times(2);
+    auto loadBalancer = makeLoadBalancer();
+
+    auto const request = boost::json::object{{"command", "server_info"}};
+
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0),
+        forwardToXrpld(request, clientIP_, LoadBalancer::kAdminForwardingXUserValue, testing::_)
+    )
+        .WillOnce(Return(response_));
+    EXPECT_CALL(
+        sourceFactory_.sourceAt(0),
+        forwardToXrpld(request, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
+    )
+        .WillOnce(Return(response_));
+
+    runSpawn([&](boost::asio::yield_context yield) {
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, true, yield), response_);
+        // User request must reach the source, not be served from the admin response
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+    });
+}
+
+TEST_F(LoadBalancerForwardToXrpldTests, forwardingCacheDisabledOnLedgerClosedHookCalled)
+{
+    EXPECT_CALL(sourceFactory_, makeSource).Times(2);
+    auto const loadBalancer = makeLoadBalancer();
     EXPECT_NO_THROW(sourceFactory_.callbacksAt(0).onLedgerClosed());
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, onLedgerClosedHookInvalidatesCache)
+TEST_F(LoadBalancerForwardToXrpldTests, onLedgerClosedHookInvalidatesCache)
 {
     configJson_.as_object()["forwarding"] = boost::json::object{{"cache_timeout", 10.}};
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
@@ -813,26 +1010,29 @@ TEST_F(LoadBalancerForwardToRippledTests, onLedgerClosedHookInvalidatesCache)
     auto const request = boost::json::object{{"command", "server_info"}};
 
     EXPECT_CALL(*randomGenerator_, uniform(0, 1)).WillOnce(Return(0)).WillOnce(Return(1));
+
     EXPECT_CALL(
         sourceFactory_.sourceAt(0),
-        forwardToRippled(request, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(response_));
     EXPECT_CALL(
         sourceFactory_.sourceAt(1),
-        forwardToRippled(request, clientIP_, LoadBalancer::kUSER_FORWARDING_X_USER_VALUE, testing::_)
+        forwardToXrpld(request, clientIP_, LoadBalancer::kUserForwardingXUserValue, testing::_)
     )
         .WillOnce(Return(boost::json::object{}));
 
     runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
+        EXPECT_EQ(loadBalancer->forwardToXrpld(request, clientIP_, false, yield), response_);
         sourceFactory_.callbacksAt(0).onLedgerClosed();
-        EXPECT_EQ(loadBalancer->forwardToRippled(request, clientIP_, false, yield), boost::json::object{});
+        EXPECT_EQ(
+            loadBalancer->forwardToXrpld(request, clientIP_, false, yield), boost::json::object{}
+        );
     });
 }
 
-TEST_F(LoadBalancerForwardToRippledTests, commandLineMissing)
+TEST_F(LoadBalancerForwardToXrpldTests, commandLineMissing)
 {
     EXPECT_CALL(sourceFactory_, makeSource).Times(2);
     auto loadBalancer = makeLoadBalancer();
@@ -841,7 +1041,7 @@ TEST_F(LoadBalancerForwardToRippledTests, commandLineMissing)
 
     runSpawn([&](boost::asio::yield_context yield) {
         EXPECT_EQ(
-            loadBalancer->forwardToRippled(request, clientIP_, false, yield).error(),
+            loadBalancer->forwardToXrpld(request, clientIP_, false, yield).error(),
             rpc::CombinedError{rpc::ClioError::RpcCommandIsMissing}
         );
     });
@@ -851,10 +1051,13 @@ struct LoadBalancerToJsonTests : LoadBalancerOnConnectHookTests {};
 
 TEST_F(LoadBalancerToJsonTests, toJson)
 {
-    EXPECT_CALL(sourceFactory_.sourceAt(0), toJson).WillOnce(Return(boost::json::object{{"source1", "value1"}}));
-    EXPECT_CALL(sourceFactory_.sourceAt(1), toJson).WillOnce(Return(boost::json::object{{"source2", "value2"}}));
+    EXPECT_CALL(sourceFactory_.sourceAt(0), toJson)
+        .WillOnce(Return(boost::json::object{{"source1", "value1"}}));
+    EXPECT_CALL(sourceFactory_.sourceAt(1), toJson)
+        .WillOnce(Return(boost::json::object{{"source2", "value2"}}));
 
-    auto const expectedJson =
-        boost::json::array({boost::json::object{{"source1", "value1"}}, boost::json::object{{"source2", "value2"}}});
+    auto const expectedJson = boost::json::array(
+        {boost::json::object{{"source1", "value1"}}, boost::json::object{{"source2", "value2"}}}
+    );
     EXPECT_EQ(loadBalancer_->toJson(), expectedJson);
 }

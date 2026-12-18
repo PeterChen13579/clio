@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/TestHttpServer.hpp"
 
 #include "util/Assert.hpp"
@@ -33,7 +14,6 @@
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/message_generator.hpp>
 #include <boost/beast/http/read.hpp>  // IWYU pragma: keep
-#include <boost/beast/http/string_body.hpp>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -44,7 +24,7 @@
 namespace beast = boost::beast;
 namespace http = beast::http;
 namespace asio = boost::asio;
-using tcp = boost::asio::ip::tcp;
+using boost::asio::ip::tcp;
 
 namespace {
 
@@ -107,7 +87,8 @@ doSession(
 
 }  // namespace
 
-TestHttpServer::TestHttpServer(boost::asio::io_context& context, std::string host) : acceptor_(context)
+TestHttpServer::TestHttpServer(boost::asio::io_context& context, std::string host)
+    : acceptor_(context)
 {
     boost::asio::ip::tcp::resolver resolver{context};
     auto const results = resolver.resolve(host, "0");
@@ -133,6 +114,7 @@ TestHttpServer::accept(boost::asio::yield_context yield)
 void
 TestHttpServer::handleRequest(TestHttpServer::RequestHandler handler, bool const allowToFail)
 {
+    // Note: This was designed to use `boost::asio::detached`
     boost::asio::spawn(
         acceptor_.get_executor(),
         [this, allowToFail, handler = std::move(handler)](asio::yield_context yield) mutable {
@@ -143,7 +125,7 @@ TestHttpServer::handleRequest(TestHttpServer::RequestHandler handler, bool const
             if (allowToFail and errorCode)
                 return;
 
-            [&]() { ASSERT_FALSE(errorCode) << errorCode.message(); }();
+            [&] { ASSERT_FALSE(errorCode) << errorCode.message(); }();
 
             doSession(beast::tcp_stream{std::move(socket)}, std::move(handler), yield, allowToFail);
         },

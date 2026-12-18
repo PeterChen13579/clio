@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "feed/impl/TrackableSignal.hpp"
 #include "feed/impl/TrackableSignalMap.hpp"
 #include "util/MockWsBase.hpp"
@@ -32,6 +13,25 @@ using namespace testing;
 struct FeedTrackableSignalTests : Test {
     web::SubscriptionContextPtr sessionPtr = std::make_shared<MockSession>();
 };
+
+namespace {
+
+struct DestructorDisconnectingSubscriber;
+using ReentrantSignalMap =
+    feed::impl::TrackableSignalMap<std::string, DestructorDisconnectingSubscriber, int>;
+
+struct DestructorDisconnectingSubscriber {
+    ReentrantSignalMap* signalMap = nullptr;
+    bool* disconnectFinished = nullptr;
+
+    ~DestructorDisconnectingSubscriber()
+    {
+        signalMap->disconnect(this, "key");
+        *disconnectFinished = true;
+    }
+};
+
+}  // namespace
 
 TEST_F(FeedTrackableSignalTests, Connect)
 {
@@ -79,7 +79,8 @@ TEST_F(FeedTrackableSignalTests, AutoDisconnect)
 
 TEST_F(FeedTrackableSignalTests, MapConnect)
 {
-    feed::impl::TrackableSignalMap<std::string, web::SubscriptionContextInterface, std::string> signalMap;
+    feed::impl::TrackableSignalMap<std::string, web::SubscriptionContextInterface, std::string>
+        signalMap;
     std::string testString;
     auto const slot = [&](std::string const& s) { testString += s; };
     EXPECT_TRUE(signalMap.connectTrackableSlot(sessionPtr, "test", slot));
@@ -103,7 +104,8 @@ TEST_F(FeedTrackableSignalTests, MapConnect)
 
 TEST_F(FeedTrackableSignalTests, MapAutoDisconnect)
 {
-    feed::impl::TrackableSignalMap<std::string, web::SubscriptionContextInterface, std::string> signalMap;
+    feed::impl::TrackableSignalMap<std::string, web::SubscriptionContextInterface, std::string>
+        signalMap;
     std::string testString;
     auto const slot = [&](std::string const& s) { testString += s; };
     EXPECT_TRUE(signalMap.connectTrackableSlot(sessionPtr, "test", slot));
@@ -123,4 +125,31 @@ TEST_F(FeedTrackableSignalTests, MapAutoDisconnect)
 
     signalMap.emit("test1", "test1");
     EXPECT_TRUE(testString.empty());
+}
+
+TEST_F(FeedTrackableSignalTests, MapDisconnectFromTrackableDestructorWhileEmitting)
+{
+    ReentrantSignalMap signalMap;
+    bool disconnectFinished = false;
+
+    auto subscriber = std::make_shared<DestructorDisconnectingSubscriber>();
+    subscriber->signalMap = &signalMap;
+    subscriber->disconnectFinished = &disconnectFinished;
+
+    bool slotCalled = false;
+    ASSERT_TRUE(signalMap.connectTrackableSlot(subscriber, "key", [&](int) {
+        slotCalled = true;
+        // The session died while the slot is running; the signal now holds the last reference.
+        subscriber.reset();
+    }));
+
+    signalMap.emit("key", 42);
+
+    EXPECT_TRUE(slotCalled);
+    EXPECT_TRUE(disconnectFinished);
+
+    // The entry was removed by the destructor's disconnect, so nothing is left to notify.
+    slotCalled = false;
+    signalMap.emit("key", 42);
+    EXPECT_FALSE(slotCalled);
 }

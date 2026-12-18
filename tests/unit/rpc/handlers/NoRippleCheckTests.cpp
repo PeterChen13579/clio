@@ -1,21 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/common/AnyHandler.hpp"
@@ -26,7 +8,7 @@
 #include "util/TestObject.hpp"
 
 #include <boost/json/parse.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <xrpl/basics/base_uint.h>
@@ -40,18 +22,17 @@
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 
 namespace {
 
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kACCOUNT2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
-constexpr auto kLEDGER_HASH = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
-constexpr auto kINDEX1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
-constexpr auto kINDEX2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
-constexpr auto kISSUER = "rK9DrarGKnVEo2nYp5MfVRXRYf5yRX3mwD";
-constexpr auto kTXN_ID = "E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879";
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kAccount2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kLedgerHash = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
+constexpr auto kIndex1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
+constexpr auto kIndex2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
+constexpr auto kIssuer = "rK9DrarGKnVEo2nYp5MfVRXRYf5yRX3mwD";
+constexpr auto kTxnId = "E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879";
 
 }  // namespace
 
@@ -70,7 +51,8 @@ struct NoRippleParamTestCaseBundle {
 };
 
 // parameterized test cases for parameters check
-struct NoRippleCheckParameterTest : RPCNoRippleCheckTest, WithParamInterface<NoRippleParamTestCaseBundle> {};
+struct NoRippleCheckParameterTest : RPCNoRippleCheckTest,
+                                    WithParamInterface<NoRippleParamTestCaseBundle> {};
 
 static auto
 generateTestValuesForParametersTest()
@@ -82,7 +64,7 @@ generateTestValuesForParametersTest()
                 "role": "gateway"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Required field 'account' missing"
+            .expectedErrorMessage = "Required field 'account' missing",
         },
         NoRippleParamTestCaseBundle{
             .testName = "AccountNotString",
@@ -91,7 +73,7 @@ generateTestValuesForParametersTest()
                 "role": "gateway"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accountNotString"
+            .expectedErrorMessage = "accountNotString",
         },
         NoRippleParamTestCaseBundle{
             .testName = "InvalidAccount",
@@ -100,7 +82,7 @@ generateTestValuesForParametersTest()
                 "role": "gateway"
              })JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accountMalformed"
+            .expectedErrorMessage = "accountMalformed",
         },
         NoRippleParamTestCaseBundle{
             .testName = "InvalidRole",
@@ -109,7 +91,7 @@ generateTestValuesForParametersTest()
                 "role": "notrole"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "role field is invalid"
+            .expectedErrorMessage = "role field is invalid",
         },
         NoRippleParamTestCaseBundle{
             .testName = "RoleNotExists",
@@ -117,7 +99,7 @@ generateTestValuesForParametersTest()
                 "account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Required field 'role' missing"
+            .expectedErrorMessage = "Required field 'role' missing",
         },
         NoRippleParamTestCaseBundle{
             .testName = "LimitNotInt",
@@ -127,7 +109,7 @@ generateTestValuesForParametersTest()
                 "limit": "gg"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Invalid parameters."
+            .expectedErrorMessage = "Invalid parameters.",
         },
         NoRippleParamTestCaseBundle{
             .testName = "LimitNegative",
@@ -137,7 +119,7 @@ generateTestValuesForParametersTest()
                 "limit": -1
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Invalid parameters."
+            .expectedErrorMessage = "Invalid parameters.",
         },
         NoRippleParamTestCaseBundle{
             .testName = "LimitZero",
@@ -147,7 +129,7 @@ generateTestValuesForParametersTest()
                 "limit": 0
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Invalid parameters."
+            .expectedErrorMessage = "Invalid parameters.",
         },
         NoRippleParamTestCaseBundle{
             .testName = "TransactionsNotBool",
@@ -157,7 +139,7 @@ generateTestValuesForParametersTest()
                 "transactions": "gg"
              })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Invalid parameters."
+            .expectedErrorMessage = "Invalid parameters.",
         },
     };
 }
@@ -166,7 +148,7 @@ INSTANTIATE_TEST_CASE_P(
     RPCNoRippleCheckGroup1,
     NoRippleCheckParameterTest,
     ValuesIn(generateTestValuesForParametersTest()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_P(NoRippleCheckParameterTest, InvalidParams)
@@ -174,7 +156,7 @@ TEST_P(NoRippleCheckParameterTest, InvalidParams)
     auto const testBundle = GetParam();
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
-        auto const req = json::parse(testBundle.testJson);
+        auto const req = boost::json::parse(testBundle.testJson);
         auto const output = handler.process(req, Context{.yield = yield, .apiVersion = 2});
         ASSERT_FALSE(output);
 
@@ -186,7 +168,7 @@ TEST_P(NoRippleCheckParameterTest, InvalidParams)
 
 TEST_F(NoRippleCheckParameterTest, V1ApiTransactionsIsNotBool)
 {
-    static constexpr auto kREQ_JSON = R"JSON(
+    static constexpr auto kReqJson = R"JSON(
         {
             "account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
             "role": "gateway",
@@ -197,7 +179,7 @@ TEST_F(NoRippleCheckParameterTest, V1ApiTransactionsIsNotBool)
     EXPECT_CALL(*backend_, fetchLedgerBySequence);
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
-        auto const req = json::parse(kREQ_JSON);
+        auto const req = boost::json::parse(kReqJson);
         auto const output = handler.process(req, Context{.yield = yield, .apiVersion = 1});
         ASSERT_FALSE(output);
 
@@ -211,20 +193,23 @@ TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaHash)
 {
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(std::nullopt));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "role": "gateway",
-            "ledger_hash": "{}"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "role": "gateway",
+                "ledger_hash": "{}"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -234,24 +219,26 @@ TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaHash)
 
 TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaIntIndex)
 {
-    constexpr auto kSEQ = 12;
+    constexpr auto kSeq = 12;
 
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerBySequence(kSEQ, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerBySequence(kSeq, _)).WillByDefault(Return(std::nullopt));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "role": "gateway",
-            "ledger_index": {}
-        }})JSON",
-        kACCOUNT,
-        kSEQ
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "role": "gateway",
+                "ledger_index": {}
+            }})JSON",
+            kAccount,
+            kSeq
+        )
+    );
     auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -261,24 +248,26 @@ TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaIntIndex)
 
 TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaStringIndex)
 {
-    constexpr auto kSEQ = 12;
+    constexpr auto kSeq = 12;
 
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerBySequence(kSEQ, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerBySequence(kSeq, _)).WillByDefault(Return(std::nullopt));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "role": "gateway",
-            "ledger_index": "{}"
-        }})JSON",
-        kACCOUNT,
-        kSEQ
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "role": "gateway",
+                "ledger_index": "{}"
+            }})JSON",
+            kAccount,
+            kSeq
+        )
+    );
     auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -288,66 +277,72 @@ TEST_F(RPCNoRippleCheckTest, LedgerNotExistViaStringIndex)
 
 TEST_F(RPCNoRippleCheckTest, AccountNotExist)
 {
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, 30);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return empty
     ON_CALL(*backend_, doFetchLedgerObject).WillByDefault(Return(std::optional<Blob>{}));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1);
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "actNotFound");
-        EXPECT_EQ(err.at("error_message").as_string(), "accountNotFound");
+        EXPECT_EQ(err.at("error_message").as_string(), "Account not found.");
     });
 }
 
 TEST_F(RPCNoRippleCheckTest, NormalPathRoleUserDefaultRippleSetTrustLineNoRippleSet)
 {
-    static constexpr auto kSEQ = 30;
-    static constexpr auto kEXPECTED_OUTPUT =
+    static constexpr auto kSeq = 30;
+    static constexpr auto kExpectedOutput =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
-            "problems":
-            [
+            "problems": [
                 "You appear to have set your default ripple flag even though you are not a gateway. This is not recommended unless you are experimenting"
             ],
             "validated": true
         })JSON";
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, ripple::lsfDefaultRipple, 2, 200, 2, kINDEX1, 2)
-                                  .getSerializer()
-                                  .peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(
+            Return(createAccountRootObject(kAccount, xrpl::lsfDefaultRipple, 2, 200, 2, kIndex1, 2)
+                       .getSerializer()
+                       .peekData())
+        );
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     auto const line1 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     auto const line2 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     std::vector<Blob> bbs;
@@ -357,27 +352,29 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleUserDefaultRippleSetTrustLineNoRipple
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "user"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "user"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCNoRippleCheckTest, NormalPathRoleUserDefaultRippleUnsetTrustLineNoRippleUnSet)
 {
-    static constexpr auto kSEQ = 30;
-    static constexpr auto kEXPECTED_OUTPUT =
+    static constexpr auto kSeq = 30;
+    static constexpr auto kExpectedOutput =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -388,22 +385,30 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleUserDefaultRippleUnsetTrustLineNoRipp
             "validated": true
         })JSON";
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    auto const line1 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, 0);
+    auto const line1 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, 0
+    );
 
-    auto const line2 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, 0);
+    auto const line2 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, 0
+    );
 
     std::vector<Blob> bbs;
     bbs.push_back(line1.getSerializer().peekData());
@@ -412,59 +417,64 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleUserDefaultRippleUnsetTrustLineNoRipp
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "user"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "user"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleSetTrustLineNoRippleSet)
 {
-    static constexpr auto kSEQ = 30;
-    static constexpr auto kEXPECTED_OUTPUT =
+    static constexpr auto kSeq = 30;
+    static constexpr auto kExpectedOutput =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
-            "problems":
-            [
+            "problems": [
                 "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
                 "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun"
             ],
             "validated": true
         })JSON";
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, ripple::lsfDefaultRipple, 2, 200, 2, kINDEX1, 2)
-                                  .getSerializer()
-                                  .peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(
+            Return(createAccountRootObject(kAccount, xrpl::lsfDefaultRipple, 2, 200, 2, kIndex1, 2)
+                       .getSerializer()
+                       .peekData())
+        );
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     auto const line1 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     auto const line2 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     std::vector<Blob> bbs;
@@ -474,53 +484,62 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleSetTrustLineNoRip
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoRippleUnset)
 {
-    static constexpr auto kSEQ = 30;
-    static constexpr auto kEXPECTED_OUTPUT =
+    static constexpr auto kSeq = 30;
+    static constexpr auto kExpectedOutput =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
-            "problems":
-            [
+            "problems": [
                 "You should immediately set your default ripple flag"
             ],
             "validated": true
         })JSON";
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    auto const line1 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, 0);
+    auto const line1 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, 0
+    );
 
-    auto const line2 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, 0);
+    auto const line2 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, 0
+    );
 
     std::vector<Blob> bbs;
     bbs.push_back(line1.getSerializer().peekData());
@@ -529,45 +548,58 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoR
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
-TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoRippleUnsetHighAccount)
+TEST_F(
+    RPCNoRippleCheckTest,
+    NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoRippleUnsetHighAccount
+)
 {
-    static constexpr auto kSEQ = 30;
+    static constexpr auto kSeq = 30;
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kSEQ, _))
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kSeq, _))
         .WillByDefault(Return(createLegacyFeeSettingBlob(1, 2, 3, 4, 0)));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(3);
 
-    auto const line1 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT2, 10, kACCOUNT, 20, kTXN_ID, 123, 0);
+    auto const line1 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount2, 10, kAccount, 20, kTxnId, 123, 0
+    );
 
-    auto const line2 = createRippleStateLedgerObject("USD", kISSUER, 100, kACCOUNT2, 10, kACCOUNT, 20, kTXN_ID, 123, 0);
+    auto const line2 = createRippleStateLedgerObject(
+        "USD", kIssuer, 100, kAccount2, 10, kAccount, 20, kTxnId, 123, 0
+    );
 
     std::vector<Blob> bbs;
     bbs.push_back(line1.getSerializer().peekData());
@@ -576,16 +608,18 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoR
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway",
-            "transactions": true
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway",
+                "transactions": true
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
@@ -597,29 +631,33 @@ TEST_F(RPCNoRippleCheckTest, NormalPathRoleGatewayDefaultRippleUnsetTrustLineNoR
 
 TEST_F(RPCNoRippleCheckTest, NormalPathLimit)
 {
-    constexpr auto kSEQ = 30;
+    constexpr auto kSeq = 30;
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, ripple::lsfDefaultRipple, 2, 200, 2, kINDEX1, 2)
-                                  .getSerializer()
-                                  .peekData()));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(
+            Return(createAccountRootObject(kAccount, xrpl::lsfDefaultRipple, 2, 200, 2, kIndex1, 2)
+                       .getSerializer()
+                       .peekData())
+        );
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     auto const line1 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     auto const line2 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     std::vector<Blob> bbs;
@@ -629,16 +667,18 @@ TEST_F(RPCNoRippleCheckTest, NormalPathLimit)
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway",
-            "limit": 1
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway",
+                "limit": 1
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
@@ -649,82 +689,86 @@ TEST_F(RPCNoRippleCheckTest, NormalPathLimit)
 
 TEST_F(RPCNoRippleCheckTest, NormalPathTransactions)
 {
-    constexpr auto kSEQ = 30;
-    constexpr auto kTRANSACTION_SEQ = 123;
+    constexpr auto kSeq = 30;
+    constexpr auto kTransactionSeq = 123;
     auto const expectedOutput = fmt::format(
         R"JSON({{
-                "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
-                "ledger_index": 30,
-                "problems": [
-                    "You should immediately set your default ripple flag",
-                    "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
-                    "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun"
-                ],
-                "transactions": [
-                    {{
-                        "Sequence": {},
-                        "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
-                        "Fee": 1,
-                        "TransactionType": "AccountSet",
-                        "SetFlag": 8
+            "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
+            "ledger_index": 30,
+            "problems": [
+                "You should immediately set your default ripple flag",
+                "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
+                "You should clear the no ripple flag on your USD line to rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun"
+            ],
+            "transactions": [
+                {{
+                    "Sequence": {},
+                    "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+                    "Fee": 1,
+                    "TransactionType": "AccountSet",
+                    "SetFlag": 8
+                }},
+                {{
+                    "Sequence": {},
+                    "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+                    "Fee": 1,
+                    "TransactionType": "TrustSet",
+                    "LimitAmount": {{
+                        "currency": "USD",
+                        "issuer": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
+                        "value": "10"
                     }},
-                    {{
-                        "Sequence": {},
-                        "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
-                        "Fee": 1,
-                        "TransactionType": "TrustSet",
-                        "LimitAmount": {{
-                            "currency": "USD",
-                            "issuer": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
-                            "value": "10"
-                        }},
-                        "Flags": {}
+                    "Flags": {}
+                }},
+                {{
+                    "Sequence": {},
+                    "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+                    "Fee": 1,
+                    "TransactionType": "TrustSet",
+                    "LimitAmount": {{
+                        "currency": "USD",
+                        "issuer": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
+                        "value": "10"
                     }},
-                    {{
-                        "Sequence": {},
-                        "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
-                        "Fee": 1,
-                        "TransactionType": "TrustSet",
-                        "LimitAmount": {{
-                            "currency": "USD",
-                            "issuer": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
-                            "value": "10"
-                        }},
-                        "Flags": {}
-                    }}
-                ],
-                "validated": true
+                    "Flags": {}
+                }}
+            ],
+            "validated": true
         }})JSON",
-        kTRANSACTION_SEQ,
-        kTRANSACTION_SEQ + 1,
-        ripple::tfClearNoRipple,
-        kTRANSACTION_SEQ + 2,
-        ripple::tfClearNoRipple
+        kTransactionSeq,
+        kTransactionSeq + 1,
+        xrpl::tfClearNoRipple,
+        kTransactionSeq + 2,
+        xrpl::tfClearNoRipple
     );
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(
-            createAccountRootObject(kACCOUNT, 0, kTRANSACTION_SEQ, 200, 2, kINDEX1, 2).getSerializer().peekData()
-        ));
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+        .WillByDefault(
+            Return(createAccountRootObject(kAccount, 0, kTransactionSeq, 200, 2, kIndex1, 2)
+                       .getSerializer()
+                       .peekData())
+        );
+    auto const ownerDir =
+        createOwnerDirLedgerObject({xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kSEQ, _))
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kSeq, _))
         .WillByDefault(Return(createLegacyFeeSettingBlob(1, 2, 3, 4, 0)));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(3);
 
     auto const line1 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     auto const line2 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     std::vector<Blob> bbs;
@@ -734,73 +778,83 @@ TEST_F(RPCNoRippleCheckTest, NormalPathTransactions)
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway",
-            "transactions": true
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway",
+                "transactions": true
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(expectedOutput));
+        EXPECT_EQ(*output.result, boost::json::parse(expectedOutput));
     });
 }
 
 TEST_F(RPCNoRippleCheckTest, LimitMoreThanMax)
 {
-    constexpr auto kSEQ = 30;
+    constexpr auto kSeq = 30;
 
-    auto ledgerHeader = createLedgerHeader(kLEDGER_HASH, kSEQ);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kSeq);
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(ledgerHeader));
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // fetch account object return valid account with DefaultRippleSet flag
 
     ON_CALL(*backend_, doFetchLedgerObject)
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, ripple::lsfDefaultRipple, 2, 200, 2, kINDEX1, 2)
-                                  .getSerializer()
-                                  .peekData()));
+        .WillByDefault(
+            Return(createAccountRootObject(kAccount, xrpl::lsfDefaultRipple, 2, 200, 2, kIndex1, 2)
+                       .getSerializer()
+                       .peekData())
+        );
     auto const ownerDir = createOwnerDirLedgerObject(
-        std::vector{NoRippleCheckHandler::kLIMIT_MAX + 1, ripple::uint256{kINDEX1}}, kINDEX1
+        std::vector{NoRippleCheckHandler::kLimitMax + 1, xrpl::uint256{kIndex1}}, kIndex1
     );
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
-    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSEQ, _))
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
+    ON_CALL(*backend_, doFetchLedgerObject(ownerDirKk, kSeq, _))
         .WillByDefault(Return(ownerDir.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     auto const line1 = createRippleStateLedgerObject(
-        "USD", kISSUER, 100, kACCOUNT, 10, kACCOUNT2, 20, kTXN_ID, 123, ripple::lsfLowNoRipple
+        "USD", kIssuer, 100, kAccount, 10, kAccount2, 20, kTxnId, 123, xrpl::lsfLowNoRipple
     );
 
     std::vector<Blob> bbs;
-    bbs.reserve(NoRippleCheckHandler::kLIMIT_MAX + 1);
-    for (auto i = 0; i < NoRippleCheckHandler::kLIMIT_MAX + 1; i++) {
+    bbs.reserve(NoRippleCheckHandler::kLimitMax + 1);
+    for (auto i = 0; i < NoRippleCheckHandler::kLimitMax + 1; i++) {
         bbs.push_back(line1.getSerializer().peekData());
     }
 
     ON_CALL(*backend_, doFetchLedgerObjects).WillByDefault(Return(bbs));
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(1);
 
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}",
-            "role": "gateway",
-            "limit": {}
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH,
-        NoRippleCheckHandler::kLIMIT_MAX + 1
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}",
+                "role": "gateway",
+                "limit": {}
+            }})JSON",
+            kAccount,
+            kLedgerHash,
+            NoRippleCheckHandler::kLimitMax + 1
+        )
+    );
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{NoRippleCheckHandler{backend_}};
         auto const output = handler.process(input, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result->as_object().at("problems").as_array().size(), NoRippleCheckHandler::kLIMIT_MAX);
+        EXPECT_EQ(
+            output.result->as_object().at("problems").as_array().size(),
+            NoRippleCheckHandler::kLimitMax
+        );
     });
 }

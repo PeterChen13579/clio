@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/MoveTracker.hpp"
@@ -26,7 +7,7 @@
 #include "util/async/context/impl/Cancellation.hpp"
 #include "util/async/context/impl/Timer.hpp"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <chrono>
 #include <concepts>
@@ -47,7 +28,7 @@ protected:
     std::future<typename OutcomeType::DataType> future_;
 
 public:
-    using DataType = typename OutcomeType::DataType;
+    using DataType = OutcomeType::DataType;
 
     explicit BasicOperation(OutcomeType* outcome) : future_{outcome->getStdFuture()}
     {
@@ -81,27 +62,31 @@ struct BasicScheduledOperation : util::MoveTracker {
         void
         emplace(auto&& op)
         {
-            std::lock_guard const lock{m_};
+            std::scoped_lock const lock{m_};
             op_.emplace(std::forward<decltype(op)>(op));
             ready_.notify_all();
         }
 
         [[nodiscard]] OpType&
-        get()
+        waitForOperation()
         {
             std::unique_lock lock{m_};
             ready_.wait(lock, [this] { return op_.has_value(); });
-            return op_.value();
+            return *op_;  // NOLINT(bugprone-unchecked-optional-access)
         }
     };
 
     std::shared_ptr<State> state = std::make_shared<State>();
-    typename CtxType::Timer timer;
+    CtxType::Timer timer;
 
     BasicScheduledOperation(auto& executor, auto delay, auto&& fn)
-        : timer(executor, delay, [state = state, fn = std::forward<decltype(fn)>(fn)](auto ec) mutable {
-            state->emplace(fn(ec));
-        })
+        : timer(
+              executor,
+              delay,
+              [state = state, fn = std::forward<decltype(fn)>(fn)](auto ec) mutable {
+                  state->emplace(fn(ec));
+              }
+          )
     {
     }
 
@@ -121,13 +106,13 @@ struct BasicScheduledOperation : util::MoveTracker {
     [[nodiscard]] auto
     get()
     {
-        return state->get().get();
+        return state->waitForOperation().get();
     }
 
     void
     wait() noexcept
     {
-        state->get().wait();
+        state->waitForOperation().wait();
     }
 
     void
@@ -140,7 +125,7 @@ struct BasicScheduledOperation : util::MoveTracker {
     requestStop() noexcept
         requires(SomeStoppableOperation<OpType>)
     {
-        state->get().requestStop();
+        state->waitForOperation().requestStop();
     }
 
     void
@@ -179,6 +164,9 @@ public:
     {
     }
 
+    /**
+     * @brief Destroy the Stoppable Operation object, requesting a stop unless it was moved from
+     */
     ~StoppableOperation() override
     {
         if (not wasMoved())
@@ -192,7 +180,9 @@ public:
     StoppableOperation&
     operator=(StoppableOperation&&) = default;
 
-    /** @brief Requests the operation to stop */
+    /**
+     * @brief Requests the operation to stop
+     */
     void
     requestStop() noexcept
     {
@@ -220,8 +210,9 @@ using ScheduledOperation = impl::BasicScheduledOperation<CtxType, OpType>;
 /**
  * @brief The `future` side of async operations that automatically repeat until aborted
  *
- * @note The current implementation requires the user provided function to return void and to take no arguments. There
- * is also no mechanism to request the repeating task to stop from inside of the user provided block of code.
+ * @note The current implementation requires the user provided function to return void and to take
+ * no arguments. There is also no mechanism to request the repeating task to stop from inside of the
+ * user provided block of code.
  *
  * @tparam CtxType The type of the execution context
  */
@@ -235,17 +226,22 @@ public:
      * @brief Construct a new Repeating Operation object
      * @note The first invocation of the user-provided function happens with no delay
      *
+     * @tparam FnType The type of the user-provided function; must be invocable with no arguments
      * @param executor The executor to operate on
      * @param interval Time to wait before repeating the user-provided block of code
      * @param fn The function to execute repeatedly
      */
     template <std::invocable FnType>
     RepeatingOperation(auto& executor, std::chrono::steady_clock::duration interval, FnType&& fn)
-        : repeat_(executor), action_([fn = std::forward<FnType>(fn), &executor] { boost::asio::post(executor, fn); })
+        : repeat_(executor)
+        , action_([fn = std::forward<FnType>(fn), &executor] { boost::asio::post(executor, fn); })
     {
         repeat_.start(interval, action_);
     }
 
+    /**
+     * @brief Destroy the Repeating Operation object, aborting it unless it was moved from
+     */
     ~RepeatingOperation() override
     {
         if (not wasMoved())
@@ -273,8 +269,8 @@ public:
     /**
      * @brief Force-invoke the operation
      * @note The action is scheduled on the underlying context/strand
-     * @warning The code of the user-provided action is expected to take care of thread-safety unless this operation is
-     * scheduled through a strand
+     * @warning The code of the user-provided action is expected to take care of thread-safety
+     * unless this operation is scheduled through a strand
      */
     void
     invoke()

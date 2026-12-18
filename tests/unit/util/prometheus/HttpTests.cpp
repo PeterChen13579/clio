@@ -1,21 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
 #include "util/MockPrometheus.hpp"
 #include "util/NameGenerator.hpp"
 #include "util/config/ConfigDefinition.hpp"
@@ -30,7 +12,7 @@
 #include <boost/beast/http/status.hpp>
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/verb.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <string>
@@ -48,15 +30,12 @@ struct PrometheusCheckRequestTestsParams {
     bool expected;
 };
 
-struct PrometheusCheckRequestTests : public ::testing::TestWithParam<PrometheusCheckRequestTestsParams> {};
+struct PrometheusCheckRequestTests
+    : WithPrometheus,
+      ::testing::WithParamInterface<PrometheusCheckRequestTestsParams> {};
 
 TEST_P(PrometheusCheckRequestTests, isPrometheusRequest)
 {
-    ClioConfigDefinition const config{
-        {"prometheus.enabled", ConfigValue{ConfigType::Boolean}.defaultValue(GetParam().prometheusEnabled)},
-        {"prometheus.compress_reply", ConfigValue{ConfigType::Boolean}.defaultValue(true)}
-    };
-    PrometheusService::init(config);
     boost::beast::http::request<boost::beast::http::string_body> req;
     req.method(GetParam().method);
     req.target(GetParam().target);
@@ -108,31 +87,34 @@ INSTANTIATE_TEST_CASE_P(
             .expected = false
         },
     }),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
-struct PrometheusHandleRequestTests : util::prometheus::WithPrometheus {
+struct PrometheusHandleRequestTestsBase {
     http::request<http::string_body> const req{http::verb::get, "/metrics", 11};
 };
+struct PrometheusHandleRequestTests : util::prometheus::WithPrometheus,
+                                      PrometheusHandleRequestTestsBase {};
 
 TEST_F(PrometheusHandleRequestTests, emptyResponse)
 {
     auto response = handlePrometheusRequest(req, true);
     ASSERT_TRUE(response.has_value());
+    // NOLINTBEGIN(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::ok);
     EXPECT_EQ(response->operator[](http::field::content_type), "text/plain; version=0.0.4");
     EXPECT_EQ(response->body(), "");
+    // NOLINTEND(bugprone-unchecked-optional-access)
 }
 
-TEST_F(PrometheusHandleRequestTests, prometheusDisabled)
+struct PrometheusDisabledHandleRequestTests : util::prometheus::WithPrometheusDisabled,
+                                              PrometheusHandleRequestTestsBase {};
+
+TEST_F(PrometheusDisabledHandleRequestTests, prometheusDisabled)
 {
-    ClioConfigDefinition const config{
-        {"prometheus.enabled", ConfigValue{ConfigType::Boolean}.defaultValue(false)},
-        {"prometheus.compress_reply", ConfigValue{ConfigType::Boolean}.defaultValue(true)}
-    };
-    PrometheusService::init(config);
     auto response = handlePrometheusRequest(req, true);
     ASSERT_TRUE(response.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::forbidden);
 }
 
@@ -140,6 +122,7 @@ TEST_F(PrometheusHandleRequestTests, notAdmin)
 {
     auto response = handlePrometheusRequest(req, false);
     ASSERT_TRUE(response.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::unauthorized);
 }
 
@@ -155,11 +138,17 @@ TEST_F(PrometheusHandleRequestTests, responseWithCounter)
 
     auto response = handlePrometheusRequest(req, true);
     ASSERT_TRUE(response.has_value());
+    // NOLINTBEGIN(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::ok);
     EXPECT_EQ(response->operator[](http::field::content_type), "text/plain; version=0.0.4");
-    auto const expectedBody =
-        fmt::format("# HELP {0} {1}\n# TYPE {0} counter\n{0}{2} 4\n\n", counterName, description, labels.serialize());
+    auto const expectedBody = fmt::format(
+        "# HELP {0} {1}\n# TYPE {0} counter\n{0}{2} 4\n\n",
+        counterName,
+        description,
+        labels.serialize()
+    );
     EXPECT_EQ(response->body(), expectedBody);
+    // NOLINTEND(bugprone-unchecked-optional-access)
 }
 
 TEST_F(PrometheusHandleRequestTests, responseWithGauge)
@@ -174,11 +163,17 @@ TEST_F(PrometheusHandleRequestTests, responseWithGauge)
 
     auto response = handlePrometheusRequest(req, true);
     ASSERT_TRUE(response.has_value());
+    // NOLINTBEGIN(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::ok);
     EXPECT_EQ(response->operator[](http::field::content_type), "text/plain; version=0.0.4");
-    auto const expectedBody =
-        fmt::format("# HELP {0} {1}\n# TYPE {0} gauge\n{0}{2} -2\n\n", gaugeName, description, labels.serialize());
+    auto const expectedBody = fmt::format(
+        "# HELP {0} {1}\n# TYPE {0} gauge\n{0}{2} -2\n\n",
+        gaugeName,
+        description,
+        labels.serialize()
+    );
     EXPECT_EQ(response->body(), expectedBody);
+    // NOLINTEND(bugprone-unchecked-optional-access)
 }
 
 TEST_F(PrometheusHandleRequestTests, responseWithCounterAndGauge)
@@ -201,7 +196,9 @@ TEST_F(PrometheusHandleRequestTests, responseWithCounterAndGauge)
 
     auto response = handlePrometheusRequest(req, true);
 
-    EXPECT_EQ(response->result(), http::status::ok);
+    ASSERT_TRUE(response.has_value());
+    EXPECT_EQ(response->result(), http::status::ok);  // NOLINT(bugprone-unchecked-optional-access)
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->operator[](http::field::content_type), "text/plain; version=0.0.4");
     auto const expectedBody = fmt::format(
         "# HELP {3} {4}\n# TYPE {3} gauge\n{3}{5} -2\n\n"
@@ -223,23 +220,28 @@ TEST_F(PrometheusHandleRequestTests, responseWithCounterAndGauge)
         gaugeDescription,
         gaugeLabels.serialize()
     );
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_TRUE(response->body() == expectedBody || response->body() == anotherExpectedBody);
 }
 
 TEST_F(PrometheusHandleRequestTests, compressReply)
 {
-    PrometheusService::init(ClioConfigDefinition{
-        {"prometheus.compress_reply", ConfigValue{ConfigType::Boolean}.defaultValue(true)},
-        {"prometheus.enabled", ConfigValue{ConfigType::Boolean}.defaultValue(true)},
-    });
+    PrometheusService::init(
+        ClioConfigDefinition{
+            {"prometheus.compress_reply", ConfigValue{ConfigType::Boolean}.defaultValue(true)},
+            {"prometheus.enabled", ConfigValue{ConfigType::Boolean}.defaultValue(true)},
+        }
+    );
 
     auto& gauge = PrometheusService::gaugeInt("test_gauge", Labels{});
     ++gauge;
 
     auto response = handlePrometheusRequest(req, true);
     ASSERT_TRUE(response.has_value());
+    // NOLINTBEGIN(bugprone-unchecked-optional-access)
     EXPECT_EQ(response->result(), http::status::ok);
     EXPECT_EQ(response->operator[](http::field::content_type), "text/plain; version=0.0.4");
     EXPECT_EQ(response->operator[](http::field::content_encoding), "gzip");
     EXPECT_GT(response->body().size(), 0ul);
+    // NOLINTEND(bugprone-unchecked-optional-access)
 }

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
@@ -45,8 +26,8 @@ class CursorFromFixDiffNumProvider : public BaseCursorProvider {
     size_t numDiffs_;
 
 public:
-    CursorFromFixDiffNumProvider(std::shared_ptr<BackendInterface> const& backend, size_t numDiffs)
-        : backend_{backend}, numDiffs_{numDiffs}
+    CursorFromFixDiffNumProvider(std::shared_ptr<BackendInterface> backend, size_t numDiffs)
+        : backend_{std::move(backend)}, numDiffs_{numDiffs}
     {
     }
 
@@ -58,14 +39,18 @@ public:
 
         auto diffs = std::vector<data::LedgerObject>{};
 
-        auto const append = [](auto&& a, auto&& b) { a.insert(std::end(a), std::begin(b), std::end(b)); };
+        auto const append = [](auto&& a, auto&& b) {
+            a.insert(std::end(a), std::begin(b), std::end(b));
+        };
         auto const fetchDiff = [this, seq](uint32_t offset) {
             return data::synchronousAndRetryOnTimeout([this, seq, offset](auto yield) {
                 return backend_->fetchLedgerDiff(seq - offset, yield);
             });
         };
 
-        rg::for_each(vs::iota(0u, numDiffs_), [&](auto i) { append(diffs, fetchDiff(i)); });
+        // Ledger sequences start at 1, so there are fewer than numDiffs_ ledgers up to a small seq
+        auto const numDiffs = std::min(numDiffs_, static_cast<size_t>(seq));
+        rg::for_each(vs::iota(0u, numDiffs), [&](auto i) { append(diffs, fetchDiff(i)); });
         rg::sort(diffs, [](auto const& a, auto const& b) {
             return a.key < b.key or (a.key == b.key and std::size(a.blob) < std::size(b.blob));
         });
@@ -74,14 +59,14 @@ public:
             rg::unique(diffs, [](auto const& a, auto const& b) { return a.key == b.key; });
         diffs.erase(removalCursor, last);
 
-        std::vector<ripple::uint256> cursors{data::kFIRST_KEY};
+        std::vector<xrpl::uint256> cursors{data::kFirstKey};
         rg::copy(
             diffs                                                                   //
                 | vs::filter([](auto const& obj) { return not obj.blob.empty(); })  //
                 | vs::transform([](auto const& obj) { return obj.key; }),
             std::back_inserter(cursors)
         );
-        cursors.push_back(data::kLAST_KEY);  // last pair should cover the remaining range
+        cursors.push_back(data::kLastKey);  // last pair should cover the remaining range
 
         std::vector<CursorPair> pairs;
         pairs.reserve(cursors.size());

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 /** @file */
 #pragma once
 
@@ -28,7 +9,6 @@
 #include "data/BackendInterface.hpp"
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
-#include "rpc/JS.hpp"
 #include "rpc/common/Types.hpp"
 #include "util/JsonUtils.hpp"
 #include "util/Taggable.hpp"
@@ -40,13 +20,14 @@
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
 #include <boost/regex.hpp>
-#include <boost/regex/v5/regex_fwd.hpp>
 #include <boost/regex/v5/regex_match.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
+#include <rpcspec/Ledger.hpp>
 #include <xrpl/basics/Number.h>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/json/json_value.h>
 #include <xrpl/protocol/AccountID.h>
+#include <xrpl/protocol/Asset.h>
 #include <xrpl/protocol/Book.h>
 #include <xrpl/protocol/Fees.h>
 #include <xrpl/protocol/Indexes.h>
@@ -78,22 +59,28 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 namespace rpc {
 
-/** @brief Enum for NFT json manipulation */
-enum class NFTokenjson { ENABLE, DISABLE };
+/**
+ * @brief Enum for NFT json manipulation
+ */
+enum class NFTokenjson {
+    ENABLE,   ///< Insert synthetic NFT fields (e.g. nftoken_id, offer_id) into the metadata
+    DISABLE,  ///< Do not insert synthetic NFT fields
+};
 
 /**
- * @brief Get a ripple::AccountID from its string representation
+ * @brief Get a xrpl::AccountID from its string representation
  *
  * @param account The string representation of the account
  * @return The account ID or std::nullopt if the string is not a valid account
  */
-std::optional<ripple::AccountID>
+std::optional<xrpl::AccountID>
 accountFromStringStrict(std::string const& account);
 
 /**
@@ -104,7 +91,7 @@ accountFromStringStrict(std::string const& account);
  * @return true if the SLE is owned by the account
  */
 bool
-isOwnedByAccount(ripple::SLE const& sle, ripple::AccountID const& accountID);
+isOwnedByAccount(xrpl::SLE const& sle, xrpl::AccountID const& accountID);
 
 /**
  * @brief Get the start hint for the account
@@ -114,7 +101,7 @@ isOwnedByAccount(ripple::SLE const& sle, ripple::AccountID const& accountID);
  * @return The start hint
  */
 std::uint64_t
-getStartHint(ripple::SLE const& sle, ripple::AccountID const& accountID);
+getStartHint(xrpl::SLE const& sle, xrpl::AccountID const& accountID);
 
 /**
  * @brief Parse the account cursor from the JSON
@@ -132,7 +119,7 @@ parseAccountCursor(std::optional<std::string> jsonCursor);
  * @param blobs The TransactionAndMetadata to deserialize
  * @return The deserialized objects
  */
-std::pair<std::shared_ptr<ripple::STTx const>, std::shared_ptr<ripple::STObject const>>
+std::pair<std::shared_ptr<xrpl::STTx const>, std::shared_ptr<xrpl::STObject const>>
 deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs);
 
 // TODO this function should probably be in a different file and namespace
@@ -143,7 +130,7 @@ deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs);
  * @param seq The sequence number to set
  * @return The deserialized objects
  */
-std::pair<std::shared_ptr<ripple::STTx const>, std::shared_ptr<ripple::TxMeta const>>
+std::pair<std::shared_ptr<xrpl::STTx const>, std::shared_ptr<xrpl::TxMeta const>>
 deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs, std::uint32_t seq);
 
 /**
@@ -160,12 +147,12 @@ toExpandedJson(
     data::TransactionAndMetadata const& blobs,
     std::uint32_t apiVersion,
     NFTokenjson nftEnabled = NFTokenjson::DISABLE,
-    std::optional<uint16_t> networkId = std::nullopt
+    std::optional<uint32_t> networkId = std::nullopt
 );
 
 /**
- * @brief Convert a TransactionAndMetadata to JSON object containing tx and metadata data in hex format. According to
- * the apiVersion, the key is "tx_blob" and "meta" or "meta_blob".
+ * @brief Convert a TransactionAndMetadata to JSON object containing tx and metadata data in hex
+ * format. According to the apiVersion, the key is "tx_blob" and "meta" or "meta_blob".
  * @param txnPlusMeta The TransactionAndMetadata to convert.
  * @param apiVersion The api version
  * @return The JSON object containing tx and metadata data in hex format.
@@ -174,8 +161,8 @@ boost::json::object
 toJsonWithBinaryTx(data::TransactionAndMetadata const& txnPlusMeta, std::uint32_t apiVersion);
 
 /**
- * @brief Add "DeliverMax" which is the alias of "Amount" for "Payment" transaction to transaction json. Remove the
- * "Amount" field when version is greater than 1
+ * @brief Add "DeliverMax" which is the alias of "Amount" for "Payment" transaction to transaction
+ * json. Remove the "Amount" field when version is greater than 1
  * @param txJson The transaction json object
  * @param apiVersion The api version
  */
@@ -194,24 +181,29 @@ insertDeliverMaxAlias(boost::json::object& txJson, std::uint32_t apiVersion);
 bool
 insertDeliveredAmount(
     boost::json::object& metaJson,
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta,
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta,
     uint32_t date
 );
 
 /**
- * @brief Add "mpt_issuance_id" into MPTokenIssuanceCreate transaction json.
+ * @brief Add "mpt_issuance_id" into various MPTToken transaction json.
+ * @note We add "mpt_issuance_id" into the meta part of MPTokenIssuanceCreate only. The reason is
+ * because the mpt_issuance_id is generated only after one submits MPTokenIssuanceCreate, so there’s
+ * no way to know what the id is. (xrpld)
  *
- * @param metaJson The metadata json object to add "MPTokenIssuanceID"
- * @param txn The transaction object
+ * @param txnJson The transaction Json object
+ * @param txn The txn object
+ * @param metaJson The metadata Json object
  * @param meta The metadata object
- * @return true if the "mpt_issuance_id" is added to the metadata json object
+ * @return true if the "mpt_issuance_id" is added to either txnJson or metaJson object
  */
 bool
 insertMPTIssuanceID(
+    boost::json::object& txnJson,
+    std::shared_ptr<xrpl::STTx const> const& txn,
     boost::json::object& metaJson,
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta
+    std::shared_ptr<xrpl::TxMeta const> const& meta
 );
 
 /**
@@ -221,7 +213,7 @@ insertMPTIssuanceID(
  * @return The JSON object
  */
 boost::json::object
-toJson(ripple::STBase const& obj);
+toJson(xrpl::STBase const& obj);
 
 /**
  * @brief Convert SLE to JSON
@@ -230,7 +222,7 @@ toJson(ripple::STBase const& obj);
  * @return The JSON object
  */
 boost::json::object
-toJson(ripple::SLE const& sle);
+toJson(xrpl::SLE const& sle);
 
 /**
  * @brief Convert a LedgerHeader to JSON object.
@@ -241,7 +233,7 @@ toJson(ripple::SLE const& sle);
  * @return The JSON object.
  */
 boost::json::object
-toJson(ripple::LedgerHeader const& info, bool binary, std::uint32_t apiVersion);
+toJson(xrpl::LedgerHeader const& info, bool binary, std::uint32_t apiVersion);
 
 /**
  * @brief Convert a TxMeta to JSON object.
@@ -250,18 +242,21 @@ toJson(ripple::LedgerHeader const& info, bool binary, std::uint32_t apiVersion);
  * @return The JSON object.
  */
 boost::json::object
-toJson(ripple::TxMeta const& meta);
-
-using RippledJson = Json::Value;
+toJson(xrpl::TxMeta const& meta);
 
 /**
- * @brief Convert a RippledJson to boost::json::value
+ * @brief Alias for the JSON value type used by libxrpl (xrpld).
+ */
+using XrpldJson = json::Value;
+
+/**
+ * @brief Convert a XrpldJson to boost::json::value
  *
- * @param value The RippledJson to convert
+ * @param value The XrpldJson to convert
  * @return The JSON value
  */
 boost::json::value
-toBoostJson(RippledJson const& value);
+toBoostJson(XrpldJson const& value);
 
 /**
  * @brief Generate a JSON object to publish ledger message
@@ -274,8 +269,8 @@ toBoostJson(RippledJson const& value);
  */
 boost::json::object
 generatePubLedgerMessage(
-    ripple::LedgerHeader const& lgrInfo,
-    ripple::Fees const& fees,
+    xrpl::LedgerHeader const& lgrInfo,
+    xrpl::Fees const& fees,
     std::string const& ledgerRange,
     std::uint32_t txnCount
 );
@@ -287,8 +282,11 @@ generatePubLedgerMessage(
  * @param ctx The context of the request
  * @return The ledger info or an error status
  */
-std::expected<ripple::LedgerHeader, Status>
-ledgerHeaderFromRequest(std::shared_ptr<data::BackendInterface const> const& backend, web::Context const& ctx);
+std::expected<xrpl::LedgerHeader, Status>
+ledgerHeaderFromRequest(
+    std::shared_ptr<data::BackendInterface const> const& backend,
+    web::Context const& ctx
+);
 
 /**
  * @brief Get ledger info from hash or sequence
@@ -300,12 +298,45 @@ ledgerHeaderFromRequest(std::shared_ptr<data::BackendInterface const> const& bac
  * @param maxSeq The maximum sequence to search
  * @return The ledger info or an error status
  */
-std::expected<ripple::LedgerHeader, Status>
+std::expected<xrpl::LedgerHeader, Status>
 getLedgerHeaderFromHashOrSeq(
     BackendInterface const& backend,
     boost::asio::yield_context yield,
     std::optional<std::string> ledgerHash,
     std::optional<uint32_t> ledgerIndex,
+    uint32_t maxSeq
+);
+
+/**
+ * @brief Get ledger header from a spec-library ledger specifier.
+ *
+ * The strong-typed counterpart of @ref getLedgerHeaderFromHashOrSeq, for handlers whose
+ * spec produces a @c LedgerSpecifier instead of a ledger_hash / ledger_index pair.
+ * Behaviour matches that overload: a hash or sequence beyond @p maxSeq, or one absent from
+ * the backend, yields @c ledgerNotFound.
+ *
+ * A @c validated shortcut resolves to @p maxSeq, which is what it means for a server that
+ * only serves validated data. An unspecified ledger resolves via
+ * @c LedgerSpecifier::resolved(), which the spec library fixes to @c validated for Clio.
+ *
+ * @c current and @c closed name ledgers Clio does not hold, and yield @c invalidParams with
+ * @c ledgerIndexMalformed.
+ * @ref specifiesCurrentOrClosedLedger diverts such requests to xrpld before dispatch, but only
+ * for methods xrpld can answer: @c ForwardingProxy::shouldForward returns early for Clio-only
+ * methods, so those arrive here with the shortcut intact. The spec does not reject the two
+ * shortcuts either, since xrpld needs them.
+ *
+ * @param backend The backend to use
+ * @param yield The coroutine context
+ * @param ledger The ledger the request selected
+ * @param maxSeq The maximum sequence to search
+ * @return The ledger header or an error status
+ */
+std::expected<xrpl::LedgerHeader, Status>
+getLedgerHeaderFromLedgerSpecifier(
+    BackendInterface const& backend,
+    boost::asio::yield_context yield,
+    rpc::spec::LedgerSpecifier const& ledger,
     uint32_t maxSeq
 );
 
@@ -325,13 +356,13 @@ getLedgerHeaderFromHashOrSeq(
 std::expected<AccountCursor, Status>
 traverseOwnedNodes(
     BackendInterface const& backend,
-    ripple::Keylet const& owner,
-    ripple::uint256 const& hexMarker,
+    xrpl::Keylet const& owner,
+    xrpl::uint256 const& hexMarker,
     std::uint32_t startHint,
     std::uint32_t sequence,
     std::uint32_t limit,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode
+    std::function<void(xrpl::SLE)> atOwnedNode
 );
 
 /**
@@ -352,12 +383,12 @@ traverseOwnedNodes(
 std::expected<AccountCursor, Status>
 traverseOwnedNodes(
     BackendInterface const& backend,
-    ripple::AccountID const& accountID,
+    xrpl::AccountID const& accountID,
     std::uint32_t sequence,
     std::uint32_t limit,
     std::optional<std::string> jsonCursor,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode,
+    std::function<void(xrpl::SLE)> atOwnedNode,
     bool nftIncluded = false
 );
 
@@ -370,11 +401,11 @@ traverseOwnedNodes(
  * @param context The context of the request
  * @return The SLE or nullptr if not found
  */
-std::shared_ptr<ripple::SLE const>
+std::shared_ptr<xrpl::SLE const>
 read(
     std::shared_ptr<data::BackendInterface const> const& backend,
-    ripple::Keylet const& keylet,
-    ripple::LedgerHeader const& lgrInfo,
+    xrpl::Keylet const& keylet,
+    xrpl::LedgerHeader const& lgrInfo,
     web::Context const& context
 );
 
@@ -384,7 +415,7 @@ read(
  * @param transaction The transaction
  * @return A vector of accounts associated with the transaction
  */
-std::vector<ripple::AccountID>
+std::vector<xrpl::AccountID>
 getAccountsFromTransaction(boost::json::object const& transaction);
 
 /**
@@ -395,13 +426,13 @@ getAccountsFromTransaction(boost::json::object const& transaction);
  * @return The blob
  */
 std::vector<unsigned char>
-ledgerHeaderToBlob(ripple::LedgerHeader const& info, bool includeHash = false);
+ledgerHeaderToBlob(xrpl::LedgerHeader const& info, bool includeHash = false);
 
 /**
  * @brief Whether global frozen is set
  *
  * @param backend The backend to use
- * @param seq The ledger sequence
+ * @param sequence The ledger sequence
  * @param issuer The issuer
  * @param yield The coroutine context
  * @return true if the global frozen is set; false otherwise
@@ -409,8 +440,8 @@ ledgerHeaderToBlob(ripple::LedgerHeader const& info, bool includeHash = false);
 bool
 isGlobalFrozen(
     BackendInterface const& backend,
-    std::uint32_t seq,
-    ripple::AccountID const& issuer,
+    std::uint32_t sequence,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 );
 
@@ -429,9 +460,9 @@ bool
 isFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 );
 
@@ -449,7 +480,7 @@ bool
 fetchAndCheckAnyFlagsExists(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::Keylet const& keylet,
+    xrpl::Keylet const& keylet,
     std::vector<std::uint32_t> const& flags,
     boost::asio::yield_context yield
 );
@@ -457,8 +488,8 @@ fetchAndCheckAnyFlagsExists(
 /**
  * @brief Whether the trustline is deep frozen.
  *
- * For deep freeze, (unlike regular freeze) we do not care which account has the high/low deep freeze flag.
- * We only care about if the trustline is deep frozen or not.
+ * For deep freeze, (unlike regular freeze) we do not care which account has the high/low deep
+ * freeze flag. We only care about if the trustline is deep frozen or not.
  *
  * @param backend The backend to use
  * @param sequence The sequence
@@ -472,9 +503,9 @@ bool
 isDeepFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 );
 
@@ -493,9 +524,9 @@ bool
 isLPTokenFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Issue const& asset,
-    ripple::Issue const& asset2,
+    xrpl::AccountID const& account,
+    xrpl::Issue const& asset,
+    xrpl::Issue const& asset2,
     boost::asio::yield_context yield
 );
 
@@ -510,13 +541,13 @@ isLPTokenFrozen(
  * @param yield The coroutine context
  * @return The account funds
  */
-ripple::STAmount
+xrpl::STAmount
 accountFunds(
     BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t sequence,
-    ripple::STAmount const& amount,
-    ripple::AccountID const& id,
+    xrpl::STAmount const& amount,
+    xrpl::AccountID const& id,
     boost::asio::yield_context yield
 );
 
@@ -533,14 +564,14 @@ accountFunds(
  * @param yield The coroutine context
  * @return The amount account holds
  */
-ripple::STAmount
+xrpl::STAmount
 accountHolds(
     BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     bool zeroIfFrozen,
     boost::asio::yield_context yield
 );
@@ -557,13 +588,13 @@ accountHolds(
  * @param yield The coroutine context
  * @return The amount account holds
  */
-ripple::STAmount
+xrpl::STAmount
 ammAccountHolds(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     bool const zeroIfFrozen,
     boost::asio::yield_context yield
 );
@@ -577,11 +608,42 @@ ammAccountHolds(
  * @param yield The coroutine context
  * @return The transfer rate
  */
-ripple::Rate
+xrpl::Rate
 transferRate(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& issuer,
+    boost::asio::yield_context yield
+);
+
+/**
+ * @brief Get the amount that an account holds in MPT
+ *
+ * Mirrors `xrpld`'s `accountHolds(MPTIssue)` as used by `getBookPage`. For the issuer the
+ * spendable amount is the issuance capacity (`MaximumAmount - OutstandingAmount`). For a holder it
+ * is the token balance, returned as zero if the holder's token is unauthorized while the issuance
+ * requires authorization (xrpld's `AuthHandling::ZeroIfUnauthorized`), and, when @p zeroIfFrozen
+ * is set, zero if the issuance or the token is locked.
+ *
+ * @note xrpld also zeroes the balance when the holder is a frozen vault pseudo-account
+ * (`isVaultPseudoAccountFrozen`) and supports an amendment-gated StrongAuth variant; neither is
+ * modelled here.
+ *
+ * @param backend The backend to use
+ * @param sequence The sequence
+ * @param account The account
+ * @param mptIssue The MPT issue
+ * @param zeroIfFrozen Whether to return zero if frozen
+ * @param yield The coroutine context
+ * @return The amount account holds
+ */
+xrpl::STAmount
+accountHoldsMPT(
+    BackendInterface const& backend,
+    std::uint32_t sequence,
+    xrpl::AccountID const& account,
+    xrpl::MPTIssue const& mptIssue,
+    bool zeroIfFrozen,
     boost::asio::yield_context yield
 );
 
@@ -594,11 +656,11 @@ transferRate(
  * @param yield The coroutine context
  * @return The XRP liquidity
  */
-ripple::XRPAmount
+xrpl::XRPAmount
 xrpLiquid(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& id,
+    xrpl::AccountID const& id,
     boost::asio::yield_context yield
 );
 
@@ -617,8 +679,8 @@ xrpLiquid(
 boost::json::array
 postProcessOrderBook(
     std::vector<data::LedgerObject> const& offers,
-    ripple::Book const& book,
-    ripple::AccountID const& takerID,
+    xrpl::Book const& book,
+    xrpl::AccountID const& takerID,
     data::BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t ledgerSequence,
@@ -635,12 +697,27 @@ postProcessOrderBook(
  * @param domain The domain
  * @return The book or an error status
  */
-std::expected<ripple::Book, Status>
+std::expected<xrpl::Book, Status>
 parseBook(
-    ripple::Currency pays,
-    ripple::AccountID payIssuer,
-    ripple::Currency gets,
-    ripple::AccountID getIssuer,
+    xrpl::Currency pays,
+    xrpl::AccountID payIssuer,
+    xrpl::Currency gets,
+    xrpl::AccountID getIssuer,
+    std::optional<std::string> const& domain
+);
+
+/**
+ * @brief Parse the book from assets (supports both IOU and MPT)
+ *
+ * @param pays The asset to pay
+ * @param gets The asset to get
+ * @param domain The domain
+ * @return The book or an error status
+ */
+std::expected<xrpl::Book, Status>
+parseBook(
+    xrpl::Asset const& pays,
+    xrpl::Asset const& gets,
     std::optional<std::string> const& domain
 );
 
@@ -650,7 +727,7 @@ parseBook(
  * @param request The request
  * @return The book or an error status
  */
-std::expected<ripple::Book, Status>
+std::expected<xrpl::Book, Status>
 parseBook(boost::json::object const& request);
 
 /**
@@ -659,17 +736,17 @@ parseBook(boost::json::object const& request);
  * @param taker The taker as json
  * @return The taker account or an error status
  */
-std::expected<ripple::AccountID, Status>
+std::expected<xrpl::AccountID, Status>
 parseTaker(boost::json::value const& taker);
 
 /**
- * @brief Parse the json object into a ripple::Issue object.
+ * @brief Parse the json object into a xrpl::Issue object.
  * @param issue The json object to parse. The accepted format is { "currency" : "USD", "issuer" :
  * "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59" } or {"currency" : "XRP"}
- * @return The ripple::Issue object.
- * @exception raise Json::error exception if the json object is not in the accepted format.
+ * @return The xrpl::Issue object.
+ * @exception raise json::error exception if the json object is not in the accepted format.
  */
-ripple::Issue
+xrpl::Issue
 parseIssue(boost::json::object const& issue);
 
 /**
@@ -681,7 +758,7 @@ bool
 specifiesCurrentOrClosedLedger(boost::json::object const& request);
 
 /**
- * @brief Check whether a request requires administrative privileges on rippled side.
+ * @brief Check whether a request requires administrative privileges on xrpld side.
  *
  * @param method The method name to check
  * @param request The request to check
@@ -696,7 +773,7 @@ isAdminCmd(std::string const& method, boost::json::object const& request);
  * @param request The request
  * @return The NFTID or an error status
  */
-std::expected<ripple::uint256, Status>
+std::expected<xrpl::uint256, Status>
 getNFTID(boost::json::object const& request);
 
 /**
@@ -708,7 +785,7 @@ getNFTID(boost::json::object const& request);
  * @return The encoded CTID or std::nullopt if the input is invalid
  */
 std::optional<std::string>
-encodeCTID(uint32_t ledgerSeq, uint16_t txnIndex, uint16_t networkId) noexcept;
+encodeCTID(uint32_t ledgerSeq, uint16_t txnIndex, uint32_t networkId) noexcept;
 
 /**
  * @brief Decode the CTID from a string or a uint64_t
@@ -724,8 +801,8 @@ decodeCTID(T const ctid) noexcept
     auto const getCTID64 = [](T const ctid) noexcept -> std::optional<uint64_t> {
         if constexpr (std::is_convertible_v<T, std::string>) {
             std::string const ctidString(ctid);
-            static constexpr std::size_t kCTID_STRING_LENGTH = 16;
-            if (ctidString.length() != kCTID_STRING_LENGTH)
+            static constexpr std::size_t kCtidStringLength = 16;
+            if (ctidString.length() != kCtidStringLength)
                 return {};
 
             if (!boost::regex_match(ctidString, boost::regex("^[0-9A-F]+$")))
@@ -742,10 +819,10 @@ decodeCTID(T const ctid) noexcept
 
     auto const ctidValue = getCTID64(ctid).value_or(0);
 
-    static constexpr uint64_t kCTID_PREFIX = 0xC000'0000'0000'0000ULL;
-    static constexpr uint64_t kCTID_PREFIX_MASK = 0xF000'0000'0000'0000ULL;
+    static constexpr uint64_t kCtidPrefix = 0xC000'0000'0000'0000ULL;
+    static constexpr uint64_t kCtidPrefixMask = 0xF000'0000'0000'0000ULL;
 
-    if ((ctidValue & kCTID_PREFIX_MASK) != kCTID_PREFIX)
+    if ((ctidValue & kCtidPrefixMask) != kCtidPrefix)
         return {};
 
     uint32_t const ledgerSeq = (ctidValue >> 32) & 0xFFFF'FFFUL;
@@ -757,32 +834,39 @@ decodeCTID(T const ctid) noexcept
 /**
  * @brief Log the duration of the request processing
  *
- * @tparam T The type of the duration
+ * @tparam DurationType The type of the duration
  * @param request The request to log
  * @param tag The tag of the context of the request
  * @param dur The duration to log
  */
 template <typename DurationType>
 void
-logDuration(boost::json::object const& request, util::BaseTagDecorator const& tag, DurationType const& dur)
+logDuration(
+    boost::json::object const& request,
+    util::BaseTagDecorator const& tag,
+    DurationType const& dur
+)
 {
     using boost::json::serialize;
 
     static util::Logger const log{"RPC"};  // NOLINT(readability-identifier-naming)
-    static constexpr std::int64_t kDURATION_ERROR_THRESHOLD_SECONDS = 10;
+    static constexpr std::int64_t kDurationErrorThresholdSeconds = 10;
 
     auto const millis = std::chrono::duration_cast<std::chrono::milliseconds>(dur).count();
     auto const seconds = std::chrono::duration_cast<std::chrono::seconds>(dur).count();
     auto const msg = fmt::format(
-        "Request processing duration = {} milliseconds. request = {}", millis, serialize(util::removeSecret(request))
+        "Request processing duration = {} milliseconds. request = {}",
+        millis,
+        serialize(util::removeSecret(request))
     );
 
-    if (seconds > kDURATION_ERROR_THRESHOLD_SECONDS) {
+    if (seconds > kDurationErrorThresholdSeconds) {
         LOG(log.error()) << tag << msg;
     } else if (seconds > 1) {
         LOG(log.warn()) << tag << msg;
-    } else
+    } else {
         LOG(log.info()) << tag << msg;
+    }
 }
 
 /**
@@ -791,7 +875,7 @@ logDuration(boost::json::object const& request, util::BaseTagDecorator const& ta
  * @param value JSON value to parse from
  * @return The parsed seed if successful; std::nullopt otherwise
  */
-std::optional<ripple::Seed>
+std::optional<xrpl::Seed>
 parseRippleLibSeed(boost::json::value const& value);
 
 /**
@@ -810,11 +894,11 @@ std::expected<AccountCursor, Status>
 traverseNFTObjects(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& accountID,
-    ripple::uint256 nextPage,
+    xrpl::AccountID const& accountID,
+    xrpl::uint256 nextPage,
     std::uint32_t limit,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode
+    std::function<void(xrpl::SLE)> atOwnedNode
 );
 
 /**
@@ -835,8 +919,8 @@ parseStringAsUInt(std::string const& value);  // TODO: move to string utils or s
  */
 bool
 canHaveDeliveredAmount(
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta
 );
 
 /**
@@ -848,10 +932,10 @@ canHaveDeliveredAmount(
  * @param date The date of the ledger
  * @return The delivered amount or std::nullopt if not available
  */
-std::optional<ripple::STAmount>
+std::optional<xrpl::STAmount>
 getDeliveredAmount(
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta,
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta,
     std::uint32_t ledgerSequence,
     uint32_t date
 );

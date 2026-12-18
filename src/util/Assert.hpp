@@ -1,27 +1,7 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
-#include "util/SourceLocation.hpp"
-
 #include <boost/log/core/core.hpp>
+#include <fmt/base.h>
 
 #include <functional>
 #include <string_view>
@@ -29,7 +9,6 @@
 #include <boost/stacktrace.hpp>
 #include <boost/stacktrace/stacktrace.hpp>
 #endif  // CLIO_WITHOUT_STACKTRACE
-#include <fmt/core.h>
 #include <fmt/format.h>
 
 #include <cstdlib>
@@ -72,7 +51,7 @@ private:
 template <typename... Args>
 constexpr void
 assertImpl(
-    SourceLocationType const location,
+    std::source_location const location,
     char const* expression,
     bool const condition,
     fmt::format_string<Args...> format,
@@ -105,5 +84,14 @@ assertImpl(
 
 }  // namespace util::impl
 
-#define ASSERT(condition, ...) \
-    util::impl::assertImpl(CURRENT_SRC_LOCATION, #condition, static_cast<bool>(condition), __VA_ARGS__)
+/**
+ * @brief Assert that a condition holds; on failure, pass a message with the expression, source
+ * location and formatted description to the assertion handler (by default: log and exit).
+ *
+ * @param condition The condition to check
+ * @param ... A fmt format string followed by its arguments, describing the failure
+ */
+#define ASSERT(condition, ...)                                                                 \
+    util::impl::assertImpl(                                                                    \
+        std::source_location::current(), #condition, static_cast<bool>(condition), __VA_ARGS__ \
+    )

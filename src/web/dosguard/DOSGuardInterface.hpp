@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include <boost/json/object.hpp>
@@ -68,7 +49,7 @@ public:
     /**
      * @brief Increment connection count for the given ip address.
      *
-     * @param ip
+     * @param ip The ip address of the client opening a connection
      */
     virtual void
     increment(std::string const& ip) noexcept = 0;
@@ -76,7 +57,7 @@ public:
     /**
      * @brief Decrement connection count for the given ip address.
      *
-     * @param ip
+     * @param ip The ip address of the client closing a connection
      */
     virtual void
     decrement(std::string const& ip) noexcept = 0;
@@ -88,8 +69,8 @@ public:
      * the operation is no longer allowed and false is returned; true is
      * returned otherwise.
      *
-     * @param ip
-     * @param numObjects
+     * @param ip The ip address of the client
+     * @param numObjects The amount of usage to add (size in bytes of the transferred data)
      * @return true
      * @return false
      */
@@ -100,7 +81,7 @@ public:
      * @brief Adds one request for the given ip address.
      *
      *
-     * @param ip
+     * @param ip The ip address of the client
      * @param request The request as json object
      * @return If the total sums up to a value equal or larger than maxRequestCount_
      * the operation is no longer allowed and false is returned; true is

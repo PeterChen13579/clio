@@ -1,26 +1,7 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "app/WebHandlers.hpp"
-#include "rpc/Errors.hpp"
+#include "rpc/WorkQueue.hpp"
 #include "util/AsioContextTestFixture.hpp"
-#include "util/LoggerFixtures.hpp"
+#include "util/MockLedgerCache.hpp"
 #include "util/MockPrometheus.hpp"
 #include "util/Taggable.hpp"
 #include "util/config/ConfigDefinition.hpp"
@@ -38,11 +19,11 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/status.hpp>
-#include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/verb.hpp>
 #include <boost/json/parse.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
 
 #include <memory>
 #include <stdexcept>
@@ -54,18 +35,19 @@ using namespace app;
 namespace http = boost::beast::http;
 using namespace util::config;
 
-struct WebHandlersTest : virtual NoLoggerFixture {
+struct WebHandlersTest : virtual public ::testing::Test {
     DOSGuardStrictMock dosGuardMock;
-    util::TagDecoratorFactory const tagFactory{
-        ClioConfigDefinition{{"log_tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")}}
-    };
+    util::TagDecoratorFactory const tagFactory{ClioConfigDefinition{
+        {"log.tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")},
+    }};
     std::string const ip = "some ip";
     StrictMockConnection connectionMock{ip, boost::beast::flat_buffer{}, tagFactory};
 
     struct AdminVerificationStrategyMock : web::AdminVerificationStrategy {
         MOCK_METHOD(bool, isAdmin, (RequestHeader const&, std::string_view), (const, override));
     };
-    using AdminVerificationStrategyStrictMockPtr = std::shared_ptr<testing::StrictMock<AdminVerificationStrategyMock>>;
+    using AdminVerificationStrategyStrictMockPtr =
+        std::shared_ptr<testing::StrictMock<AdminVerificationStrategyMock>>;
 };
 
 struct OnConnectCheckTests : WebHandlersTest {
@@ -92,6 +74,21 @@ TEST_F(OnConnectCheckTests, RateLimited)
     EXPECT_EQ(httpResponse.body(), "Too many requests");
 }
 
+struct IpChangeHookTests : WebHandlersTest {
+    IpChangeHook ipChangeHook{dosGuardMock};
+};
+
+TEST_F(IpChangeHookTests, CallsDecrementAndIncrement)
+{
+    std::string const oldIp = "old ip";
+    std::string const newIp = "new ip";
+
+    EXPECT_CALL(dosGuardMock, decrement(oldIp));
+    EXPECT_CALL(dosGuardMock, increment(newIp));
+
+    ipChangeHook(oldIp, newIp);
+}
+
 struct DisconnectHookTests : WebHandlersTest {
     DisconnectHook disconnectHook{dosGuardMock};
 };
@@ -102,12 +99,16 @@ TEST_F(DisconnectHookTests, CallsDecrement)
     disconnectHook(connectionMock);
 }
 
-struct MetricsHandlerTests : util::prometheus::WithPrometheus, SyncAsioContextTest, WebHandlersTest {
+struct MetricsHandlerTests : util::prometheus::WithPrometheus,
+                             SyncAsioContextTest,
+                             WebHandlersTest {
     AdminVerificationStrategyStrictMockPtr adminVerifier{
-        std::make_shared<testing::StrictMock<AdminVerificationStrategyMock>>()
+        std::make_shared<testing::StrictMock<AdminVerificationStrategyMock>>(),
     };
 
-    MetricsHandler metricsHandler{adminVerifier};
+    rpc::WorkQueue workQueue{1};
+
+    MetricsHandler metricsHandler{adminVerifier, workQueue};
     web::ng::Request request{http::request<http::string_body>{http::verb::get, "/metrics", 11}};
 };
 
@@ -135,9 +136,35 @@ TEST_F(HealthCheckHandlerTests, Call)
     });
 }
 
+struct CacheStateHandlerTests : SyncAsioContextTest, WebHandlersTest {
+    web::ng::Request request{http::request<http::string_body>{http::verb::get, "/", 11}};
+    MockLedgerCache cache;
+    CacheStateHandler cacheStateHandler{cache};
+};
+
+TEST_F(CacheStateHandlerTests, CallWithCacheLoaded)
+{
+    EXPECT_CALL(cache, isFull()).WillRepeatedly(testing::Return(true));
+    runSpawn([&](boost::asio::yield_context yield) {
+        auto response = cacheStateHandler(request, connectionMock, nullptr, yield);
+        auto const httpResponse = std::move(response).intoHttpResponse();
+        EXPECT_EQ(httpResponse.result(), boost::beast::http::status::ok);
+    });
+}
+
+TEST_F(CacheStateHandlerTests, CallWithoutCacheLoaded)
+{
+    EXPECT_CALL(cache, isFull()).WillRepeatedly(testing::Return(false));
+    runSpawn([&](boost::asio::yield_context yield) {
+        auto response = cacheStateHandler(request, connectionMock, nullptr, yield);
+        auto const httpResponse = std::move(response).intoHttpResponse();
+        EXPECT_EQ(httpResponse.result(), boost::beast::http::status::service_unavailable);
+    });
+}
+
 struct RequestHandlerTest : SyncAsioContextTest, WebHandlersTest {
     AdminVerificationStrategyStrictMockPtr adminVerifier{
-        std::make_shared<testing::StrictMock<AdminVerificationStrategyMock>>()
+        std::make_shared<testing::StrictMock<AdminVerificationStrategyMock>>(),
     };
 
     struct RpcHandlerMock {
@@ -184,7 +211,7 @@ TEST_F(RequestHandlerTest, RpcHandlerThrows)
 
         auto const body = boost::json::parse(httpResponse.body()).as_object();
         EXPECT_EQ(body.at("error").as_string(), "internal");
-        EXPECT_EQ(body.at("error_code").as_int64(), rpc::RippledError::rpcINTERNAL);
+        EXPECT_EQ(body.at("error_code").as_int64(), rpc::XrpldError::RpcInternal);
         EXPECT_EQ(body.at("status").as_string(), "error");
     });
 }

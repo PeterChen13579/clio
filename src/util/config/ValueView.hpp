@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -24,7 +5,7 @@
 #include "util/config/ConfigValue.hpp"
 #include "util/config/Types.hpp"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <cassert>
 #include <cstddef>
@@ -73,6 +54,7 @@ public:
     /**
      * @brief Retrieves any type of "int" value (uint_32, int64_t etc)
      *
+     * @tparam T The integral type to convert the stored int64_t value to
      * @return The value with user requested type (if convertible)
      * @throws std::logic_error if the int < 0 and user requested unsigned int
      * @throws std::bad_variant_access if the value is not of type int
@@ -161,7 +143,7 @@ public:
      * @return The value cast to the specified type T
      */
     template <typename T>
-    T
+    [[nodiscard]] T
     getValueImpl() const
     {
         ASSERT(configVal_.get().hasValue(), "ConfigValue does not have a value");
@@ -175,7 +157,10 @@ public:
             ASSERT(type() == ConfigType::String, "Value type is not a string");
             return asString();
         } else if constexpr (std::is_floating_point_v<T>) {
-            ASSERT(type() == ConfigType::Double || type() == ConfigType::Integer, "Value type is not a floating point");
+            ASSERT(
+                type() == ConfigType::Double || type() == ConfigType::Integer,
+                "Value type is not a floating point"
+            );
             return asDouble();
         }
 
@@ -189,7 +174,7 @@ public:
      * @return Returns the value as an optional<T> value exists, or std::nullopt if not
      */
     template <typename T>
-    std::optional<T>
+    [[nodiscard]] std::optional<T>
     asOptional() const
     {
         ASSERT(isOptional(), "A Config Value is not an optional value");

@@ -1,28 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "web/ng/impl/ConnectionHandler.hpp"
 
 #include "util/Assert.hpp"
 #include "util/CoroutineGroup.hpp"
 #include "util/Taggable.hpp"
 #include "util/log/Logger.hpp"
+#include "web/ProxyIpResolver.hpp"
 #include "web/SubscriptionContextInterface.hpp"
 #include "web/ng/Connection.hpp"
 #include "web/ng/Error.hpp"
@@ -42,6 +24,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,14 +37,14 @@ namespace {
 Response
 handleHttpRequest(
     ConnectionMetadata& connectionMetadata,
-    SubscriptionContextPtr& subscriptionContext,
+    SubscriptionContextPtr const& subscriptionContext,
     ConnectionHandler::TargetToHandlerMap const& handlers,
     Request const& request,
     boost::asio::yield_context yield
 )
 {
     ASSERT(request.target().has_value(), "Got not a HTTP request");
-    auto it = handlers.find(*request.target());
+    auto const it = handlers.find(*request.target());  // NOLINT(bugprone-unchecked-optional-access)
     if (it == handlers.end()) {
         return Response{boost::beast::http::status::bad_request, "Bad target", request};
     }
@@ -71,14 +54,18 @@ handleHttpRequest(
 Response
 handleWsRequest(
     ConnectionMetadata& connectionMetadata,
-    SubscriptionContextPtr& subscriptionContext,
+    SubscriptionContextPtr const& subscriptionContext,
     std::optional<MessageHandler> const& handler,
     Request const& request,
     boost::asio::yield_context yield
 )
 {
     if (not handler.has_value()) {
-        return Response{boost::beast::http::status::bad_request, "WebSocket is not supported by this server", request};
+        return Response{
+            boost::beast::http::status::bad_request,
+            "WebSocket is not supported by this server",
+            request
+        };
     }
     return handler->operator()(request, connectionMetadata, subscriptionContext, yield);
 }
@@ -89,14 +76,16 @@ ConnectionHandler::ConnectionHandler(
     ProcessingPolicy processingPolicy,
     std::optional<size_t> maxParallelRequests,
     util::TagDecoratorFactory& tagFactory,
-    std::optional<size_t> maxSubscriptionSendQueueSize,
-    OnDisconnectHook onDisconnectHook
+    ProxyIpResolver proxyIpResolver,
+    OnDisconnectHook onDisconnectHook,
+    OnIpChangeHook onIpChangeHook
 )
     : processingPolicy_{processingPolicy}
     , maxParallelRequests_{maxParallelRequests}
     , tagFactory_{tagFactory}
-    , maxSubscriptionSendQueueSize_{maxSubscriptionSendQueueSize}
+    , proxyIpResolver_(std::move(proxyIpResolver))
     , onDisconnectHook_{std::move(onDisconnectHook)}
+    , onIpChangeHook_(std::move(onIpChangeHook))
 {
 }
 
@@ -130,10 +119,10 @@ ConnectionHandler::processConnection(ConnectionPtr connectionPtr, boost::asio::y
     }
     ++connectionsCounter_.get();
 
-    // Using coroutine group here to wait for stopConnection() to finish before exiting this function and destroying
-    // connection.
+    // Using coroutine group here to wait for stopConnection() to finish before exiting this
+    // function and destroying connection.
     util::CoroutineGroup stopTask{yield, 1};
-    auto stopSignalConnection = onStop_.connect([&connectionRef, &stopTask, yield]() {
+    auto const stopSignalConnection = onStop_.connect([&connectionRef, &stopTask, yield] {
         stopTask.spawn(yield, [&connectionRef](boost::asio::yield_context innerYield) {
             stopConnection(connectionRef, innerYield);
         });
@@ -146,22 +135,21 @@ ConnectionHandler::processConnection(ConnectionPtr connectionPtr, boost::asio::y
         auto* ptr = dynamic_cast<impl::WsConnectionBase*>(connectionPtr.get());
         ASSERT(ptr != nullptr, "Casted not websocket connection");
         subscriptionContext = std::make_shared<SubscriptionContext>(
-            tagFactory_,
-            *ptr,
-            maxSubscriptionSendQueueSize_,
-            yield,
-            [this](Error const& e, Connection const& c) { return handleError(e, c); }
+            tagFactory_, *ptr, yield, std::bind_front(&ConnectionHandler::handleError, this)
         );
-        LOG(log_.trace()) << connectionRef.tag() << "Created SubscriptionContext for the connection";
+        LOG(log_.trace()) << connectionRef.tag()
+                          << "Created SubscriptionContext for the connection";
     }
     SubscriptionContextPtr subscriptionContextInterfacePtr = subscriptionContext;
 
     switch (processingPolicy_) {
         case ProcessingPolicy::Sequential:
-            shouldCloseGracefully = sequentRequestResponseLoop(connectionRef, subscriptionContextInterfacePtr, yield);
+            shouldCloseGracefully =
+                sequentRequestResponseLoop(connectionRef, subscriptionContextInterfacePtr, yield);
             break;
         case ProcessingPolicy::Parallel:
-            shouldCloseGracefully = parallelRequestResponseLoop(connectionRef, subscriptionContextInterfacePtr, yield);
+            shouldCloseGracefully =
+                parallelRequestResponseLoop(connectionRef, subscriptionContextInterfacePtr, yield);
             break;
     }
 
@@ -171,7 +159,7 @@ ConnectionHandler::processConnection(ConnectionPtr connectionPtr, boost::asio::y
     }
 
     if (shouldCloseGracefully) {
-        connectionRef.setTimeout(kCLOSE_CONNECTION_TIMEOUT);
+        connectionRef.setTimeout(kCloseConnectionTimeout);
         connectionRef.close(yield);
         LOG(log_.trace()) << connectionRef.tag() << "Closed gracefully";
     }
@@ -182,7 +170,8 @@ ConnectionHandler::processConnection(ConnectionPtr connectionPtr, boost::asio::y
     onDisconnectHook_(connectionRef);
     LOG(log_.trace()) << connectionRef.tag() << "Processing finished";
 
-    // Wait for a stopConnection() to finish if there is any to not have dangling reference in stopConnection().
+    // Wait for a stopConnection() to finish if there is any to not have dangling reference in
+    // stopConnection().
     stopTask.asyncWait(yield);
 
     --connectionsCounter_.get();
@@ -201,7 +190,7 @@ ConnectionHandler::stopConnection(Connection& connection, boost::asio::yield_con
         connection
     };
     connection.send(std::move(response), yield);
-    connection.setTimeout(kCLOSE_CONNECTION_TIMEOUT);
+    connection.setTimeout(kCloseConnectionTimeout);
     connection.close(yield);
     LOG(log.trace()) << connection.tag() << "Connection closed";
 }
@@ -244,8 +233,9 @@ ConnectionHandler::handleError(Error const& error, Connection const& connection)
     // Beast returns the error boost::beast::http::error::partial_message.
     // Therefore, if we see a short read here, it has occurred
     // after the message has been completed, so it is safe to ignore it.
-    if (error == boost::beast::http::error::end_of_stream || error == boost::asio::ssl::error::stream_truncated ||
-        error == boost::asio::error::eof || error == boost::beast::error::timeout)
+    if (error == boost::beast::http::error::end_of_stream ||
+        error == boost::asio::ssl::error::stream_truncated || error == boost::asio::error::eof ||
+        error == boost::beast::error::timeout)
         return false;
 
     // WebSocket connection was gracefully closed
@@ -266,12 +256,15 @@ ConnectionHandler::sequentRequestResponseLoop(
 )
 {
     // The loop here is infinite because:
-    // - For websocket connection is persistent so Clio will try to read and respond infinite unless client
+    // - For websocket connection is persistent so Clio will try to read and respond infinite unless
+    // client
     //   disconnected.
     // - When client disconnected connection.send() or connection.receive() will return an error.
-    // - For http it is still a loop to reuse the connection if keep alive is set. Otherwise client will disconnect and
+    // - For http it is still a loop to reuse the connection if keep alive is set. Otherwise client
+    // will disconnect and
     //   an error appears.
-    // - When server is shutting down it will cancel all operations on the connection so an error appears.
+    // - When server is shutting down it will cancel all operations on the connection so an error
+    // appears.
 
     LOG(log_.trace()) << connection.tag() << "Processing sequentially";
     while (true) {
@@ -279,11 +272,12 @@ ConnectionHandler::sequentRequestResponseLoop(
         if (not expectedRequest)
             return handleError(expectedRequest.error(), connection);
 
-        LOG(log_.info()) << connection.tag() << "Received request from ip = " << connection.ip();
+        resolveClientIp(connection, *expectedRequest);
 
-        auto maybeReturnValue = processRequest(connection, subscriptionContext, expectedRequest.value(), yield);
+        auto maybeReturnValue =
+            processRequest(connection, subscriptionContext, *expectedRequest, yield);
         if (maybeReturnValue.has_value())
-            return maybeReturnValue.value();
+            return *maybeReturnValue;
     }
 }
 
@@ -310,6 +304,8 @@ ConnectionHandler::parallelRequestResponseLoop(
             break;
         }
 
+        resolveClientIp(connection, *expectedRequest);
+
         if (not tasksGroup.isFull()) {
             bool const spawnSuccess = tasksGroup.spawn(
                 yield,  // spawn on the same strand
@@ -318,19 +314,22 @@ ConnectionHandler::parallelRequestResponseLoop(
                  &closeConnectionGracefully,
                  &connection,
                  &subscriptionContext,
-                 request = std::move(expectedRequest).value()](boost::asio::yield_context innerYield) mutable {
+                 request = std::move(expectedRequest).value()](
+                    boost::asio::yield_context innerYield
+                ) mutable {
                     auto maybeCloseConnectionGracefully =
                         processRequest(connection, subscriptionContext, request, innerYield);
                     if (maybeCloseConnectionGracefully.has_value()) {
                         stop = true;
-                        closeConnectionGracefully &= maybeCloseConnectionGracefully.value();
+                        closeConnectionGracefully &= *maybeCloseConnectionGracefully;
                     }
                 }
             );
             ASSERT(spawnSuccess, "The coroutine was expected to be spawned");
             LOG(log_.trace()) << connection.tag() << "Spawned a coroutine to process request";
         } else {
-            LOG(log_.trace()) << connection.tag() << "Too many requests from one connection, rejecting the request";
+            LOG(log_.trace()) << connection.tag()
+                              << "Too many requests from one connection, rejecting the request";
             connection.send(
                 Response{
                     boost::beast::http::status::too_many_requests,
@@ -341,8 +340,8 @@ ConnectionHandler::parallelRequestResponseLoop(
             );
         }
     }
-    LOG(log_.trace()) << connection.tag()
-                      << "Waiting processing tasks to finish. Number of tasks: " << tasksGroup.size();
+    LOG(log_.trace()) << connection.tag() << "Waiting processing tasks to finish. Number of tasks: "
+                      << tasksGroup.size();
     tasksGroup.asyncWait(yield);
     LOG(log_.trace()) << connection.tag() << "Processing is done";
     return closeConnectionGracefully;
@@ -360,9 +359,9 @@ ConnectionHandler::processRequest(
     auto response = handleRequest(connection, subscriptionContext, request, yield);
 
     LOG(log_.trace()) << connection.tag() << "Sending response: " << response.message();
-    auto const maybeError = connection.send(std::move(response), yield);
-    if (maybeError.has_value()) {
-        return handleError(maybeError.value(), connection);
+    auto const expectedSuccess = connection.send(std::move(response), yield);
+    if (not expectedSuccess.has_value()) {
+        return handleError(expectedSuccess.error(), connection);
     }
     return std::nullopt;
 }
@@ -377,13 +376,47 @@ ConnectionHandler::handleRequest(
 {
     switch (request.method()) {
         case Request::Method::Get:
-            return handleHttpRequest(connectionMetadata, subscriptionContext, getHandlers_, request, yield);
+            return handleHttpRequest(
+                connectionMetadata, subscriptionContext, getHandlers_, request, yield
+            );
         case Request::Method::Post:
-            return handleHttpRequest(connectionMetadata, subscriptionContext, postHandlers_, request, yield);
+            return handleHttpRequest(
+                connectionMetadata, subscriptionContext, postHandlers_, request, yield
+            );
         case Request::Method::Websocket:
-            return handleWsRequest(connectionMetadata, subscriptionContext, wsHandler_, request, yield);
+            return handleWsRequest(
+                connectionMetadata, subscriptionContext, wsHandler_, request, yield
+            );
         default:
-            return Response{boost::beast::http::status::bad_request, "Unsupported http method", request};
+            return Response{
+                boost::beast::http::status::bad_request, "Unsupported http method", request
+            };
+    }
+}
+
+void
+ConnectionHandler::resolveClientIp(Connection& connection, Request const& request) const
+{
+    auto const updateIp = [&](std::string newIp) {
+        if (newIp == connection.ip())
+            return;
+        LOG(log_.info()) << connection.tag()
+                         << "Detected a forwarded request from proxy. Resolved client ip: "
+                         << newIp;
+        onIpChangeHook_(connection.ip(), newIp);
+        connection.setIp(std::move(newIp));
+    };
+
+    if (connection.isProxyConnection()) {
+        if (auto resolvedIp = ProxyIpResolver::extractClientIp(request.httpHeaders());
+            resolvedIp.has_value())
+            updateIp(std::move(*resolvedIp));
+    } else if (
+        auto resolvedIp = proxyIpResolver_.resolveClientIp(connection.ip(), request.httpHeaders());
+        resolvedIp.has_value()
+    ) {
+        updateIp(std::move(*resolvedIp));
+        connection.markAsProxyConnection();
     }
 }
 

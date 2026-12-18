@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include <cstdint>
@@ -25,8 +6,8 @@
 #include <utility>
 
 namespace data::cassandra {
-
 namespace impl {
+
 struct Settings;
 class Session;
 class Cluster;
@@ -36,15 +17,16 @@ struct Result;
 class Statement;
 class PreparedStatement;
 struct Batch;
+
 }  // namespace impl
 
-using Settings = impl::Settings;
-using Future = impl::Future;
-using FutureWithCallback = impl::FutureWithCallback;
-using Result = impl::Result;
-using Statement = impl::Statement;
-using PreparedStatement = impl::PreparedStatement;
-using Batch = impl::Batch;
+using Settings = impl::Settings;                      ///< All Cassandra backend settings
+using Future = impl::Future;                          ///< Future of an asynchronous query
+using FutureWithCallback = impl::FutureWithCallback;  ///< Future that invokes a callback
+using Result = impl::Result;                          ///< Result of a query
+using Statement = impl::Statement;                    ///< A simple or bound statement
+using PreparedStatement = impl::PreparedStatement;    ///< A prepared statement
+using Batch = impl::Batch;                            ///< A batch of statements
 
 /**
  * @brief A strong type wrapper for int32_t
@@ -54,7 +36,7 @@ using Batch = impl::Batch;
  * to specify LIMIT, which needs an int32 :-/
  */
 struct Limit {
-    int32_t limit;
+    int32_t limit;  ///< The LIMIT value to bind
 };
 
 /**
@@ -65,7 +47,7 @@ struct Limit {
  * If we want to bind TEXT with string, we need to use this type
  */
 struct Text {
-    std::string text;
+    std::string text;  ///< The string to bind as TEXT
 
     /**
      * @brief Construct a new Text object from string type
@@ -80,8 +62,8 @@ struct Text {
 class Handle;
 class CassandraError;
 
-using MaybeError = std::expected<void, CassandraError>;
-using ResultOrError = std::expected<Result, CassandraError>;
-using Error = std::unexpected<CassandraError>;
+using MaybeError = std::expected<void, CassandraError>;       ///< Success or a database error
+using ResultOrError = std::expected<Result, CassandraError>;  ///< A query result or an error
+using Error = std::unexpected<CassandraError>;                ///< A database error
 
 }  // namespace data::cassandra

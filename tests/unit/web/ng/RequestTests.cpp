@@ -1,28 +1,8 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/NameGenerator.hpp"
 #include "web/ng/Request.hpp"
 
 #include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
-#include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/verb.hpp>
 #include <gtest/gtest.h>
 
@@ -35,9 +15,9 @@ using namespace web::ng;
 namespace http = boost::beast::http;
 
 struct RequestTest : public ::testing::Test {
-    static Request::HttpHeaders const kHEADERS;
+    static Request::HttpHeaders const kHeaders;
 };
-Request::HttpHeaders const RequestTest::kHEADERS = {};
+Request::HttpHeaders const RequestTest::kHeaders = {};
 
 struct RequestMethodTestBundle {
     std::string testName;
@@ -68,7 +48,7 @@ INSTANTIATE_TEST_SUITE_P(
         },
         RequestMethodTestBundle{
             .testName = "WebSocket",
-            .request = Request{"websocket message", RequestTest::kHEADERS},
+            .request = Request{"websocket message", RequestTest::kHeaders},
             .expectedMethod = Request::Method::Websocket,
         },
         RequestMethodTestBundle{
@@ -77,7 +57,7 @@ INSTANTIATE_TEST_SUITE_P(
             .expectedMethod = Request::Method::Unsupported,
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct RequestIsHttpTestBundle {
@@ -104,11 +84,11 @@ INSTANTIATE_TEST_SUITE_P(
         },
         RequestIsHttpTestBundle{
             .testName = "WebSocketRequest",
-            .request = Request{"websocket message", RequestTest::kHEADERS},
+            .request = Request{"websocket message", RequestTest::kHeaders},
             .expectedIsHttp = false,
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct RequestAsHttpRequestTest : RequestTest {};
@@ -119,7 +99,8 @@ TEST_F(RequestAsHttpRequestTest, HttpRequest)
     Request const request{httpRequest};
     auto const maybeHttpRequest = request.asHttpRequest();
     ASSERT_TRUE(maybeHttpRequest.has_value());
-    auto const& actualHttpRequest = maybeHttpRequest->get();
+    auto const& actualHttpRequest =
+        maybeHttpRequest->get();  // NOLINT(bugprone-unchecked-optional-access)
     EXPECT_EQ(actualHttpRequest.method(), httpRequest.method());
     EXPECT_EQ(actualHttpRequest.target(), httpRequest.target());
     EXPECT_EQ(actualHttpRequest.version(), httpRequest.version());
@@ -127,7 +108,7 @@ TEST_F(RequestAsHttpRequestTest, HttpRequest)
 
 TEST_F(RequestAsHttpRequestTest, WebSocketRequest)
 {
-    Request const request{"websocket message", RequestTest::kHEADERS};
+    Request const request{"websocket message", RequestTest::kHeaders};
     auto const maybeHttpRequest = request.asHttpRequest();
     EXPECT_FALSE(maybeHttpRequest.has_value());
 }
@@ -145,7 +126,7 @@ TEST_F(RequestMessageTest, HttpRequest)
 TEST_F(RequestMessageTest, WebSocketRequest)
 {
     std::string const message = "websocket message";
-    Request const request{message, RequestTest::kHEADERS};
+    Request const request{message, RequestTest::kHeaders};
     EXPECT_EQ(request.message(), message);
 }
 
@@ -174,11 +155,11 @@ INSTANTIATE_TEST_SUITE_P(
         },
         RequestTargetTestBundle{
             .testName = "WebSocketRequest",
-            .request = Request{"websocket message", RequestTest::kHEADERS},
+            .request = Request{"websocket message", RequestTest::kHeaders},
             .expectedTarget = std::nullopt,
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct RequestHttpHeadersTest : RequestTest {
@@ -223,7 +204,7 @@ TEST_F(RequestHeaderValueTest, headerValue)
     Request const request{httpRequest};
     auto const maybeHeaderValue = request.headerValue(headerName);
     ASSERT_TRUE(maybeHeaderValue.has_value());
-    EXPECT_EQ(maybeHeaderValue.value(), headerValue);
+    EXPECT_EQ(*maybeHeaderValue, headerValue);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
 TEST_F(RequestHeaderValueTest, headerValueString)
@@ -235,7 +216,7 @@ TEST_F(RequestHeaderValueTest, headerValueString)
     Request const request{httpRequest};
     auto const maybeHeaderValue = request.headerValue(headerName);
     ASSERT_TRUE(maybeHeaderValue.has_value());
-    EXPECT_EQ(maybeHeaderValue.value(), headerValue);
+    EXPECT_EQ(*maybeHeaderValue, headerValue);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
 TEST_F(RequestHeaderValueTest, headerValueNotFound)
@@ -255,5 +236,5 @@ TEST_F(RequestHeaderValueTest, headerValueWebsocketRequest)
     Request const request{"websocket message", headers};
     auto const maybeHeaderValue = request.headerValue(headerName);
     ASSERT_TRUE(maybeHeaderValue.has_value());
-    EXPECT_EQ(maybeHeaderValue.value(), headerValue);
+    EXPECT_EQ(*maybeHeaderValue, headerValue);  // NOLINT(bugprone-unchecked-optional-access)
 }

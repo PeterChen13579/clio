@@ -1,30 +1,11 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Coroutine.hpp"
 #include "util/LoggerFixtures.hpp"
+#include "util/Spawn.hpp"
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/io_service.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/spawn.hpp>
 #include <boost/asio/steady_timer.hpp>
@@ -40,17 +21,19 @@
  *
  * This is meant to be used as a base for other fixtures.
  */
-struct AsyncAsioContextTest : virtual public NoLoggerFixture {
+struct AsyncAsioContextTest : virtual public ::testing::Test {
     AsyncAsioContextTest()
     {
-        work_.emplace(ctx_);  // make sure ctx does not stop on its own
+        work_.emplace(
+            boost::asio::make_work_guard(ctx_)
+        );  // make sure ctx does not stop on its own
         runner_.emplace([&] { ctx_.run(); });
     }
 
     ~AsyncAsioContextTest() override
     {
         work_.reset();
-        if (runner_->joinable())
+        if (runner_.has_value() && runner_->joinable())
             runner_->join();
         ctx_.stop();
     }
@@ -59,7 +42,7 @@ struct AsyncAsioContextTest : virtual public NoLoggerFixture {
     stop()
     {
         work_.reset();
-        if (runner_->joinable())
+        if (runner_.has_value() && runner_->joinable())
             runner_->join();
         ctx_.stop();
     }
@@ -68,7 +51,7 @@ protected:
     boost::asio::io_context ctx_;
 
 private:
-    std::optional<boost::asio::io_service::work> work_;
+    std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
     std::optional<std::thread> runner_;
 };
 
@@ -79,7 +62,7 @@ private:
  * Use `run_for(duration)` etc. directly on `ctx`.
  * This is meant to be used as a base for other fixtures.
  */
-struct SyncAsioContextTest : virtual public NoLoggerFixture {
+struct SyncAsioContextTest : virtual public ::testing::Test {
     template <util::CoroutineFunction F>
     void
     runCoroutine(F&& f, bool allowMockLeak = false)
@@ -88,10 +71,12 @@ struct SyncAsioContextTest : virtual public NoLoggerFixture {
         if (allowMockLeak)
             testing::Mock::AllowLeak(&call);
 
-        util::Coroutine::spawnNew(ctx_, [&, _ = boost::asio::make_work_guard(ctx_)](util::Coroutine& coroutine) {
-            f(coroutine);
-            call.Call();
-        });
+        util::Coroutine::spawnNew(
+            ctx_, [&, _ = boost::asio::make_work_guard(ctx_)](util::Coroutine& coroutine) {
+                f(coroutine);
+                call.Call();
+            }
+        );
         EXPECT_CALL(call, Call());
         runContext();
     }
@@ -100,73 +85,40 @@ struct SyncAsioContextTest : virtual public NoLoggerFixture {
     void
     runSpawn(F&& f, bool allowMockLeak = false)
     {
-        using namespace boost::asio;
-
         testing::MockFunction<void()> call;
         if (allowMockLeak)
             testing::Mock::AllowLeak(&call);
 
-        spawn(ctx_, [&, _ = make_work_guard(ctx_)](yield_context yield) {
+        util::spawn(ctx_, [&, _ = make_work_guard(ctx_)](boost::asio::yield_context yield) {
             f(yield);
             call.Call();
         });
 
         EXPECT_CALL(call, Call());
         runContext();
-    }
-
-    template <typename F>
-    void
-    runSpawnWithTimeout(std::chrono::steady_clock::duration timeout, F&& f, bool allowMockLeak = false)
-    {
-        using namespace boost::asio;
-
-        boost::asio::io_context timerCtx;
-        steady_timer timer{timerCtx, timeout};
-        spawn(timerCtx, [this, &timer](yield_context yield) {
-            boost::system::error_code errorCode;
-            timer.async_wait(yield[errorCode]);
-            ctx_.stop();
-            EXPECT_TRUE(false) << "Test timed out";
-        });
-        std::thread timerThread{[&timerCtx]() { timerCtx.run(); }};
-
-        testing::MockFunction<void()> call;
-        if (allowMockLeak)
-            testing::Mock::AllowLeak(&call);
-
-        spawn(ctx_, [&](yield_context yield) {
-            f(yield);
-            call.Call();
-        });
-
-        EXPECT_CALL(call, Call());
-        runContext();
-
-        timerCtx.stop();
-        timerThread.join();
     }
 
     void
     runContext()
     {
-        ctx_.run();
-        ctx_.reset();
+        static constexpr auto kTimeout = std::chrono::seconds{30};
+        ctx_.run_for(kTimeout);
+        ctx_.restart();
     }
 
     void
     runContextFor(std::chrono::milliseconds duration)
     {
         ctx_.run_for(duration);
-        ctx_.reset();
+        ctx_.restart();
     }
 
     template <typename F>
     static void
     runSyncOperation(F&& f)
     {
-        boost::asio::io_service ioc;
-        boost::asio::spawn(ioc, f);
+        boost::asio::io_context ioc;
+        util::spawn(ioc, f);
         ioc.run();
     }
 

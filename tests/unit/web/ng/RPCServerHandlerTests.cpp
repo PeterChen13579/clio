@@ -1,29 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "rpc/Errors.hpp"
 #include "rpc/common/Types.hpp"
 #include "util/AsioContextTestFixture.hpp"
 #include "util/MockBackendTestFixture.hpp"
 #include "util/MockETLService.hpp"
 #include "util/MockPrometheus.hpp"
 #include "util/MockRPCEngine.hpp"
+#include "util/Spawn.hpp"
 #include "util/Taggable.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/config/ConfigValue.hpp"
@@ -38,12 +19,12 @@
 #include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/status.hpp>
-#include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/verb.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -62,20 +43,26 @@ using namespace util::config;
 
 namespace http = boost::beast::http;
 
-struct NgRpcServerHandlerTest : util::prometheus::WithPrometheus, MockBackendTestStrict, SyncAsioContextTest {
-    ClioConfigDefinition config{ClioConfigDefinition{
-        {"log_tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")},
-        {"api_version.min", ConfigValue{ConfigType::Integer}.defaultValue(1)},
-        {"api_version.max", ConfigValue{ConfigType::Integer}.defaultValue(2)},
-        {"api_version.default", ConfigValue{ConfigType::Integer}.defaultValue(1)}
-    }};
+struct NgRpcServerHandlerTest : util::prometheus::WithPrometheus,
+                                MockBackendTestStrict,
+                                SyncAsioContextTest {
+    ClioConfigDefinition config{
+        ClioConfigDefinition{
+            {"log.tag_style", ConfigValue{ConfigType::String}.defaultValue("uint")},
+            {"api_version.min", ConfigValue{ConfigType::Integer}.defaultValue(1)},
+            {"api_version.max", ConfigValue{ConfigType::Integer}.defaultValue(2)},
+            {"api_version.default", ConfigValue{ConfigType::Integer}.defaultValue(1)},
+        },
+    };
 
 protected:
     std::shared_ptr<testing::StrictMock<MockRPCEngine>> rpcEngine_ =
         std::make_shared<testing::StrictMock<MockRPCEngine>>();
-    std::shared_ptr<StrictMock<MockETLService>> etl_ = std::make_shared<StrictMock<MockETLService>>();
+    std::shared_ptr<StrictMock<MockETLService>> etl_ =
+        std::make_shared<StrictMock<MockETLService>>();
     DOSGuardStrictMock dosguard_;
-    RPCServerHandler<MockRPCEngine> rpcServerHandler_{config, backend_, rpcEngine_, etl_, dosguard_};
+    RPCServerHandler<MockRPCEngine>
+        rpcServerHandler_{config, backend_, rpcEngine_, etl_, dosguard_};
 
     util::TagDecoratorFactory tagFactory_{config};
     std::string const ip_ = "some ip";
@@ -107,7 +94,7 @@ TEST_F(NgRpcServerHandlerTest, DosguardRejectedHttpRequest)
         EXPECT_EQ(responseHttp.result(), http::status::service_unavailable);
 
         auto const responseJson = boost::json::parse(responseHttp.body()).as_object();
-        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::RippledError::rpcSLOW_DOWN);
+        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::XrpldError::RpcSlowDown);
     });
 }
 
@@ -118,12 +105,12 @@ TEST_F(NgRpcServerHandlerTest, DosguardRejectedWsRequest)
         auto const request = makeWsRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(false));
-        auto response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
+        auto const response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
 
         auto const responseWs = boost::beast::buffers_to_string(response.asWsResponse());
 
         auto const responseJson = boost::json::parse(responseWs).as_object();
-        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::RippledError::rpcSLOW_DOWN);
+        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::XrpldError::RpcSlowDown);
         EXPECT_EQ(responseJson.at("request").as_string(), requestStr);
     });
 }
@@ -135,12 +122,12 @@ TEST_F(NgRpcServerHandlerTest, DosguardRejectedWsJsonRequest)
         auto const request = makeWsRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(false));
-        auto response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
+        auto const response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
 
         auto const responseWs = boost::beast::buffers_to_string(response.asWsResponse());
 
         auto const responseJson = boost::json::parse(responseWs).as_object();
-        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::RippledError::rpcSLOW_DOWN);
+        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::XrpldError::RpcSlowDown);
         EXPECT_EQ(responseJson.at("request").as_string(), requestStr);
         EXPECT_EQ(responseJson.at("id").as_string(), "some id");
     });
@@ -156,7 +143,9 @@ TEST_F(NgRpcServerHandlerTest, PostToRpcEngineFailed)
         EXPECT_CALL(*rpcEngine_, notifyTooBusy());
         auto response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
 
-        EXPECT_EQ(std::move(response).intoHttpResponse().result(), http::status::service_unavailable);
+        EXPECT_EQ(
+            std::move(response).intoHttpResponse().result(), http::status::service_unavailable
+        );
     });
 }
 
@@ -173,9 +162,11 @@ TEST_F(NgRpcServerHandlerTest, CoroutineSleepsUntilRpcEngineFinishes)
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            boost::asio::spawn(
+            util::spawn(
                 ctx_,
-                [this, &rpcEngineDone, fn = std::forward<decltype(fn)>(fn)](boost::asio::yield_context yield) {
+                [this,
+                 &rpcEngineDone,
+                 fn = std::forward<decltype(fn)>(fn)](boost::asio::yield_context yield) {
                     EXPECT_CALL(*rpcEngine_, notifyBadSyntax);
                     fn(yield);
                     rpcEngineDone.Call();
@@ -208,6 +199,52 @@ TEST_F(NgRpcServerHandlerTest, JsonParseFailed)
     });
 }
 
+TEST_F(NgRpcServerHandlerTest, JsonParseFailedAndDosguardLimitReached)
+{
+    runSpawn([&](boost::asio::yield_context yield) {
+        auto const request = makeHttpRequest("not a json");
+
+        EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
+            EXPECT_CALL(*rpcEngine_, notifyBadSyntax);
+            fn(yield);
+            return true;
+        });
+        EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(false));
+
+        auto response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
+        auto const responseHttp = std::move(response).intoHttpResponse();
+
+        EXPECT_EQ(responseHttp.result(), http::status::bad_request);
+        EXPECT_EQ(responseHttp.body(), "Unable to parse JSON from the request");
+    });
+}
+
+TEST_F(NgRpcServerHandlerTest, WsJsonParseFailedAndDosguardLimitReached)
+{
+    runSpawn([&](boost::asio::yield_context yield) {
+        auto const request = makeWsRequest("not a json");
+
+        EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
+            EXPECT_CALL(*rpcEngine_, notifyBadSyntax);
+            fn(yield);
+            return true;
+        });
+        EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(false));
+
+        auto const response = rpcServerHandler_(request, connectionMetadata_, nullptr, yield);
+        auto const responseJson = boost::json::parse(response.message()).as_object();
+
+        EXPECT_EQ(responseJson.at("error").as_string(), "badSyntax");
+        EXPECT_EQ(responseJson.at("warning").as_string(), "load");
+        EXPECT_EQ(
+            responseJson.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcRateLimit)
+        );
+    });
+}
+
 TEST_F(NgRpcServerHandlerTest, DosguardRejectedParsedRequest)
 {
     runSpawn([&](boost::asio::yield_context yield) {
@@ -215,7 +252,8 @@ TEST_F(NgRpcServerHandlerTest, DosguardRejectedParsedRequest)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(false));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(false));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
             fn(yield);
             return true;
@@ -227,7 +265,7 @@ TEST_F(NgRpcServerHandlerTest, DosguardRejectedParsedRequest)
         EXPECT_EQ(responseHttp.result(), http::status::service_unavailable);
 
         auto const responseJson = boost::json::parse(responseHttp.body()).as_object();
-        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::RippledError::rpcSLOW_DOWN);
+        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::XrpldError::RpcSlowDown);
     });
 }
 
@@ -238,7 +276,8 @@ TEST_F(NgRpcServerHandlerTest, DosguardAddsLoadWarning)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(false));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(false));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
             fn(yield);
             return true;
@@ -250,10 +289,13 @@ TEST_F(NgRpcServerHandlerTest, DosguardAddsLoadWarning)
         EXPECT_EQ(responseHttp.result(), http::status::service_unavailable);
 
         auto const responseJson = boost::json::parse(responseHttp.body()).as_object();
-        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::RippledError::rpcSLOW_DOWN);
+        EXPECT_EQ(responseJson.at("error_code").as_int64(), rpc::XrpldError::RpcSlowDown);
 
         EXPECT_EQ(responseJson.at("warning").as_string(), "load");
-        EXPECT_EQ(responseJson.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcRateLimit);
+        EXPECT_EQ(
+            responseJson.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcRateLimit)
+        );
     });
 }
 
@@ -280,7 +322,8 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_NoRangeFromBackend)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
             EXPECT_CALL(connectionMetadata_, wasUpgraded).WillOnce(Return(not request.isHttp()));
@@ -306,10 +349,12 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_ContextCreationFailed)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, notifyBadSyntax);
             fn(yield);
             return true;
@@ -330,10 +375,12 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_BuildResponseFailed)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
                 .WillOnce(Return(rpc::Result{rpc::Status{rpc::ClioError::RpcUnknownOption}}));
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
@@ -349,7 +396,10 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_BuildResponseFailed)
         EXPECT_EQ(jsonResponse.at("result").at("error").as_string(), "unknownOption");
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1);
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }
 
@@ -361,10 +411,12 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_BuildResponseThrewAnException)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse).WillOnce([](auto&&) -> rpc::Result {
                 throw std::runtime_error("some error");
             });
@@ -387,12 +439,17 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, recordLedgerMetrics);
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
             fn(yield);
@@ -408,7 +465,10 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest)
         EXPECT_EQ(jsonResponse.at("result").at("status").as_string(), "success");
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1) << jsonResponse;
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }
 
@@ -420,12 +480,17 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_OutdatedWarning)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, recordLedgerMetrics);
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(61));
             fn(yield);
@@ -446,8 +511,8 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_OutdatedWarning)
         );
 
         EXPECT_EQ(warningCodes.size(), 2);
-        EXPECT_TRUE(warningCodes.contains(rpc::WarnRpcClio));
-        EXPECT_TRUE(warningCodes.contains(rpc::WarnRpcOutdated));
+        EXPECT_TRUE(warningCodes.contains(static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)));
+        EXPECT_TRUE(warningCodes.contains(static_cast<int64_t>(rpc::WarningCode::WarnRpcOutdated)));
     });
 }
 
@@ -459,14 +524,19 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest_Forwarded)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{rpc::ReturnType{boost::json::object{
-                    {"result", boost::json::object{{"some key", "some value"}}}, {"forwarded", true}
-                }}}));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{boost::json::object{
+                        {"result", boost::json::object{{"some key", "some value"}}},
+                        {"forwarded", true},
+                    }}}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
             fn(yield);
@@ -483,7 +553,10 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest_Forwarded)
         EXPECT_EQ(jsonResponse.at("forwarded").as_bool(), true);
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1) << jsonResponse;
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }
 
@@ -495,14 +568,19 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest_HasError)
         auto const request = makeHttpRequest(requestStr);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, recordLedgerMetrics);
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{
-                    rpc::ReturnType{boost::json::object{{"some key", "some value"}, {"error", "some error"}}}
-                }));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{
+                        boost::json::object{{"some key", "some value"}, {"error", "some error"}}
+                    }}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
             fn(yield);
@@ -518,7 +596,10 @@ TEST_F(NgRpcServerHandlerTest, HandleRequest_Successful_HttpRequest_HasError)
         EXPECT_EQ(jsonResponse.at("result").at("error").as_string(), "some error");
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1) << jsonResponse;
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }
 
@@ -527,7 +608,12 @@ struct NgRpcServerHandlerWsTest : NgRpcServerHandlerTest {
         using web::SubscriptionContextInterface::SubscriptionContextInterface;
 
         MOCK_METHOD(void, send, (std::shared_ptr<std::string>), (override));
-        MOCK_METHOD(void, onDisconnect, (web::SubscriptionContextInterface::OnDisconnectSlot const&), (override));
+        MOCK_METHOD(
+            void,
+            onDisconnect,
+            (web::SubscriptionContextInterface::OnDisconnectSlot const&),
+            (override)
+        );
         MOCK_METHOD(void, setApiSubversion, (uint32_t), (override));
         MOCK_METHOD(uint32_t, apiSubversion, (), (const, override));
     };
@@ -543,22 +629,29 @@ TEST_F(NgRpcServerHandlerWsTest, HandleRequest_Successful_WsRequest)
     backend_->setRange(0, 1);
     runSpawn([&](boost::asio::yield_context yield) {
         Request::HttpHeaders const headers;
-        std::string const requestStr = R"JSON({"method": "some_method", "id": 1234, "api_version": 1})JSON";
+        std::string const requestStr =
+            R"JSON({"method": "some_method", "id": 1234, "api_version": 1})JSON";
         auto const request = Request(requestStr, headers);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, recordLedgerMetrics);
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{boost::json::object{{"some key", "some value"}}}}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
             fn(yield);
             return true;
         });
-        auto const response = rpcServerHandler_(request, connectionMetadata_, subscriptionContext_, yield);
+        auto const response =
+            rpcServerHandler_(request, connectionMetadata_, subscriptionContext_, yield);
 
         auto const jsonResponse = boost::json::parse(response.message()).as_object();
         EXPECT_EQ(jsonResponse.at("result").at("some key").as_string(), "some value");
@@ -569,7 +662,10 @@ TEST_F(NgRpcServerHandlerWsTest, HandleRequest_Successful_WsRequest)
         EXPECT_EQ(jsonResponse.at("api_version").as_int64(), 1);
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1) << jsonResponse;
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }
 
@@ -578,24 +674,31 @@ TEST_F(NgRpcServerHandlerWsTest, HandleRequest_Successful_WsRequest_HasError)
     backend_->setRange(0, 1);
     runSpawn([&](boost::asio::yield_context yield) {
         Request::HttpHeaders const headers;
-        std::string const requestStr = R"JSON({"method": "some_method", "id": 1234, "api_version": 1})JSON";
+        std::string const requestStr =
+            R"JSON({"method": "some_method", "id": 1234, "api_version": 1})JSON";
         auto const request = Request(requestStr, headers);
 
         EXPECT_CALL(dosguard_, isOk(ip_)).WillOnce(Return(true));
-        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object())).WillOnce(Return(true));
+        EXPECT_CALL(dosguard_, request(ip_, boost::json::parse(requestStr).as_object()))
+            .WillOnce(Return(true));
         EXPECT_CALL(dosguard_, add(ip_, testing::_)).WillOnce(Return(true));
+        EXPECT_CALL(*rpcEngine_, recordLedgerMetrics);
         EXPECT_CALL(*rpcEngine_, post).WillOnce([&](auto&& fn, auto&&) {
-            EXPECT_CALL(connectionMetadata_, wasUpgraded).WillRepeatedly(Return(not request.isHttp()));
+            EXPECT_CALL(connectionMetadata_, wasUpgraded)
+                .WillRepeatedly(Return(not request.isHttp()));
             EXPECT_CALL(*rpcEngine_, buildResponse)
-                .WillOnce(Return(rpc::Result{
-                    rpc::ReturnType{boost::json::object{{"some key", "some value"}, {"error", "some error"}}}
-                }));
+                .WillOnce(Return(
+                    rpc::Result{rpc::ReturnType{
+                        boost::json::object{{"some key", "some value"}, {"error", "some error"}}
+                    }}
+                ));
             EXPECT_CALL(*rpcEngine_, notifyComplete);
             EXPECT_CALL(*etl_, lastCloseAgeSeconds).WillOnce(Return(1));
             fn(yield);
             return true;
         });
-        auto const response = rpcServerHandler_(request, connectionMetadata_, subscriptionContext_, yield);
+        auto const response =
+            rpcServerHandler_(request, connectionMetadata_, subscriptionContext_, yield);
 
         auto const jsonResponse = boost::json::parse(response.message()).as_object();
         EXPECT_EQ(jsonResponse.at("result").at("some key").as_string(), "some value");
@@ -606,6 +709,9 @@ TEST_F(NgRpcServerHandlerWsTest, HandleRequest_Successful_WsRequest_HasError)
         EXPECT_EQ(jsonResponse.at("api_version").as_int64(), 1);
 
         ASSERT_EQ(jsonResponse.at("warnings").as_array().size(), 1) << jsonResponse;
-        EXPECT_EQ(jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(), rpc::WarnRpcClio);
+        EXPECT_EQ(
+            jsonResponse.at("warnings").as_array().at(0).as_object().at("id").as_int64(),
+            static_cast<int64_t>(rpc::WarningCode::WarnRpcClio)
+        );
     });
 }

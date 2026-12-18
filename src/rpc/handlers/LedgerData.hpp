@@ -1,98 +1,73 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
 #include "rpc/Errors.hpp"
-#include "rpc/JS.hpp"
-#include "rpc/common/Checkers.hpp"
-#include "rpc/common/MetaProcessors.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
-#include "util/LedgerUtils.hpp"
 #include "util/log/Logger.hpp"
 
 #include <boost/json/array.hpp>
 #include <boost/json/conversion.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
+#include <rpcspec/handlers/ledger_data/Types.hpp>
 #include <xrpl/basics/base_uint.h>
-#include <xrpl/protocol/ErrorCodes.h>
 #include <xrpl/protocol/LedgerFormats.h>
-#include <xrpl/protocol/jss.h>
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace rpc {
 
 /**
- * @brief The ledger_data method retrieves contents of the specified ledger. You can iterate through several calls to
- * retrieve the entire contents of a single ledger version.
+ * @brief The ledger_data method retrieves contents of the specified ledger. You can iterate through
+ * several calls to retrieve the entire contents of a single ledger version.
  *
  * For more details see: https://xrpl.org/ledger_data.html
  */
-class LedgerDataHandler {
+class LedgerDataHandler : public rpc::HandlerFor<rpc::spec::handlers::ledger_data::Input> {
     // dependencies
     std::shared_ptr<BackendInterface> sharedPtrBackend_;
     util::Logger log_{"RPC"};
 
 public:
     // constants
-    static constexpr uint32_t kLIMIT_BINARY = 2048;
-    static constexpr uint32_t kLIMIT_JSON = 256;
+    /**
+     * @brief Maximum number of objects returned per page in binary mode
+     */
+    static constexpr auto kLimitBinary = rpc::spec::handlers::ledger_data::kLimitBinary;
+    /**
+     * @brief Maximum number of objects returned per page in JSON mode
+     */
+    static constexpr auto kLimitJson = rpc::spec::handlers::ledger_data::kLimitJson;
 
     /**
      * @brief A struct to hold the output data of the command
      */
     struct Output {
-        uint32_t ledgerIndex{};
-        std::string ledgerHash;
+        uint32_t ledgerIndex{};  ///< Sequence of the ledger used
+        std::string ledgerHash;  ///< Hash of the ledger used
+        /**
+         * @brief Ledger header, only included in the first page
+         */
         std::optional<boost::json::object> header;
-        boost::json::array states;
-        std::optional<std::string> marker;
+        boost::json::array states;          ///< Ledger objects in this page
+        std::optional<std::string> marker;  ///< Hex object key to resume from, if more pages remain
+        /**
+         * @brief Ledger sequence to resume from when paging out of order
+         */
         std::optional<uint32_t> diffMarker;
-        std::optional<bool> cacheFull;
-        bool validated = true;
+        std::optional<bool> cacheFull;  ///< Whether the ledger cache is fully loaded
+        bool validated = true;          ///< Whether the ledger is validated
     };
 
     /**
-     * @brief A struct to hold the input data for the command
-     *
-     * @note `outOfOrder` is only for Clio, there is no document, traverse via seq diff (outOfOrder implementation is
-     * copied from old rpc handler)
+     * @brief The result type of the command: either the Output or an error status
      */
-    struct Input {
-        std::optional<std::string> ledgerHash;
-        std::optional<uint32_t> ledgerIndex;
-        bool binary = false;
-        uint32_t limit = LedgerDataHandler::kLIMIT_JSON;  // max 256 for json ; 2048 for binary
-        std::optional<ripple::uint256> marker;
-        std::optional<uint32_t> diffMarker;
-        bool outOfOrder = false;
-        ripple::LedgerEntryType type = ripple::LedgerEntryType::ltANY;
-    };
-
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -100,37 +75,9 @@ public:
      *
      * @param sharedPtrBackend The backend to use
      */
-    LedgerDataHandler(std::shared_ptr<BackendInterface> const& sharedPtrBackend) : sharedPtrBackend_(sharedPtrBackend)
+    LedgerDataHandler(std::shared_ptr<BackendInterface> sharedPtrBackend)
+        : sharedPtrBackend_(std::move(sharedPtrBackend))
     {
-    }
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        auto const& ledgerTypeStrs = util::LedgerTypes::getLedgerEntryTypeStrList();
-        static auto const kRPC_SPEC = RpcSpec{
-            {JS(binary), validation::Type<bool>{}},
-            {"out_of_order", validation::Type<bool>{}},
-            {JS(ledger_hash), validation::CustomValidators::uint256HexStringValidator},
-            {JS(ledger_index), validation::CustomValidators::ledgerIndexValidator},
-            {JS(limit), validation::Type<uint32_t>{}, validation::Min(1u)},
-            {JS(marker),
-             validation::Type<uint32_t, std::string>{},
-             meta::IfType<std::string>{validation::CustomValidators::uint256HexStringValidator}},
-            {JS(type),
-             meta::WithCustomError{
-                 validation::Type<std::string>{}, Status{ripple::rpcINVALID_PARAMS, "Invalid field 'type', not string."}
-             },
-             validation::OneOf<std::string>(ledgerTypeStrs.cbegin(), ledgerTypeStrs.cend())},
-            {JS(ledger), check::Deprecated{}},
-        };
-        return kRPC_SPEC;
     }
 
     /**
@@ -140,8 +87,8 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     /**
@@ -152,14 +99,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert a JSON object to Input type
-     *
-     * @param jv The JSON object to convert
-     * @return Input parsed from the JSON object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 };
+
 }  // namespace rpc

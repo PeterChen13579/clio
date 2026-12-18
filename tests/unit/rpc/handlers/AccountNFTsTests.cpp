@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/common/AnyHandler.hpp"
@@ -27,7 +8,7 @@
 #include "util/TestObject.hpp"
 
 #include <boost/json/parse.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <xrpl/basics/base_uint.h>
@@ -42,30 +23,29 @@
 
 namespace {
 
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kLEDGER_HASH = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
-constexpr auto kTOKEN_ID = "000827103B94ECBB7BF0A0A6ED62B3607801A27B65F4679F4AD1D4850000C0EA";
-constexpr auto kISSUER = "raSsG8F6KePke7sqw2MXYZ3mu7p68GvFma";
-constexpr auto kSERIAL = 49386;
-constexpr auto kTAX_ON = 0;
-constexpr auto kFLAG = 8;
-constexpr auto kTXN_ID = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
-constexpr auto kPAGE = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC322";
-constexpr auto kINVALID_PAGE = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FCAAA";
-constexpr auto kMAX_SEQ = 30;
-constexpr auto kMIN_SEQ = 10;
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kLedgerHash = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
+constexpr auto kTokenId = "000827103B94ECBB7BF0A0A6ED62B3607801A27B65F4679F4AD1D4850000C0EA";
+constexpr auto kIssuer = "raSsG8F6KePke7sqw2MXYZ3mu7p68GvFma";
+constexpr auto kSerial = 49386;
+constexpr auto kTaxOn = 0;
+constexpr auto kFlag = 8;
+constexpr auto kTxnId = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
+constexpr auto kPage = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC322";
+constexpr auto kInvalidPage = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FCAAA";
+constexpr auto kMaxSeq = 30;
+constexpr auto kMinSeq = 10;
 
 }  // namespace
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 
 struct RPCAccountNFTsHandlerTest : HandlerBaseTest {
     RPCAccountNFTsHandlerTest()
     {
-        backend_->setRange(kMIN_SEQ, kMAX_SEQ);
+        backend_->setRange(kMinSeq, kMaxSeq);
     }
 };
 
@@ -104,25 +84,29 @@ generateTestValuesForParametersTest()
         },
         {
             .testName = "LedgerHashInvalid",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": "x"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": "x"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledger_hashMalformed",
         },
         {
             .testName = "LedgerHashNotString",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": 123})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": 123})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledger_hashNotString",
         },
         {
             .testName = "LedgerIndexNotInt",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_index": "x"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_index": "x"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledgerIndexMalformed",
         },
         {
             .testName = "LimitNotInt",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "limit": "x"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "limit": "x"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "Invalid parameters.",
         },
@@ -140,13 +124,15 @@ generateTestValuesForParametersTest()
         },
         {
             .testName = "MarkerNotString",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "marker": 123})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "marker": 123})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "markerNotString",
         },
         {
             .testName = "MarkerInvalid",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "marker": "12;xxx"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "marker": "12;xxx"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "markerMalformed",
         },
@@ -157,7 +143,7 @@ INSTANTIATE_TEST_CASE_P(
     RPCAccountNFTsGroup1,
     AccountNFTParameterTest,
     ValuesIn(generateTestValuesForParametersTest()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_P(AccountNFTParameterTest, InvalidParams)
@@ -165,7 +151,7 @@ TEST_P(AccountNFTParameterTest, InvalidParams)
     auto const testBundle = GetParam();
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
-        auto const req = json::parse(testBundle.testJson);
+        auto const req = boost::json::parse(testBundle.testJson);
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -178,20 +164,22 @@ TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaHash)
 {
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _))
-        .WillByDefault(Return(std::optional<ripple::LedgerHeader>{}));
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(std::optional<xrpl::LedgerHeader>{}));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_hash": "{}"
-        }})JSON",
-        kACCOUNT,
-        kLEDGER_HASH
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_hash": "{}"
+            }})JSON",
+            kAccount,
+            kLedgerHash
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -201,23 +189,26 @@ TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaHash)
 
 TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaStringIndex)
 {
-    constexpr auto kSEQ = 12;
+    constexpr auto kSeq = 12;
 
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerBySequence(kSEQ, _)).WillByDefault(Return(std::optional<ripple::LedgerHeader>{}));
+    ON_CALL(*backend_, fetchLedgerBySequence(kSeq, _))
+        .WillByDefault(Return(std::optional<xrpl::LedgerHeader>{}));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_index": "{}"
-        }})JSON",
-        kACCOUNT,
-        kSEQ
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_index": "{}"
+            }})JSON",
+            kAccount,
+            kSeq
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -227,23 +218,26 @@ TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaStringIndex)
 
 TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaIntIndex)
 {
-    constexpr auto kSEQ = 12;
+    constexpr auto kSeq = 12;
 
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     // return empty ledgerHeader
-    ON_CALL(*backend_, fetchLedgerBySequence(kSEQ, _)).WillByDefault(Return(std::optional<ripple::LedgerHeader>{}));
+    ON_CALL(*backend_, fetchLedgerBySequence(kSeq, _))
+        .WillByDefault(Return(std::optional<xrpl::LedgerHeader>{}));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "ledger_index": {}
-        }})JSON",
-        kACCOUNT,
-        kSEQ
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "ledger_index": {}
+            }})JSON",
+            kAccount,
+            kSeq
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "lgrNotFound");
@@ -253,32 +247,34 @@ TEST_F(RPCAccountNFTsHandlerTest, LedgerNotFoundViaIntIndex)
 
 TEST_F(RPCAccountNFTsHandlerTest, AccountNotFound)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
 
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
     ON_CALL(*backend_, doFetchLedgerObject).WillByDefault(Return(std::optional<Blob>{}));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}"
-        }})JSON",
-        kACCOUNT
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}"
+            }})JSON",
+            kAccount
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "actNotFound");
-        EXPECT_EQ(err.at("error_message").as_string(), "accountNotFound");
+        EXPECT_EQ(err.at("error_message").as_string(), "Account not found.");
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, NormalPath)
 {
-    static auto const kEXPECTED_OUTPUT = fmt::format(
+    static auto const kExpectedOutput = fmt::format(
         R"JSON({{
             "ledger_hash": "{}",
             "ledger_index": 30,
@@ -297,112 +293,119 @@ TEST_F(RPCAccountNFTsHandlerTest, NormalPath)
             ],
             "limit": 100
         }})JSON",
-        kLEDGER_HASH,
-        kACCOUNT,
-        kTOKEN_ID,
-        kFLAG,
-        kISSUER,
-        kTAX_ON,
-        kSERIAL
+        kLedgerHash,
+        kAccount,
+        kTokenId,
+        kFlag,
+        kIssuer,
+        kTaxOn,
+        kSerial
     );
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    auto const firstPage = ripple::keylet::nftpage_max(accountID).key;
+    auto const firstPage = xrpl::keylet::nftokenPageMax(accountID).key;
     auto const pageObject = createNftTokenPage(
-        std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, std::nullopt
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, std::nullopt
     );
     ON_CALL(*backend_, doFetchLedgerObject(firstPage, 30, _))
         .WillByDefault(Return(pageObject.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}"
-        }})JSON",
-        kACCOUNT
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}"
+            }})JSON",
+            kAccount
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, Limit)
 {
-    static constexpr auto kLIMIT = 20;
+    static constexpr auto kLimit = 20;
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    auto const firstPage = ripple::keylet::nftpage_max(accountID).key;
-    auto const pageObject =
-        createNftTokenPage(std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, firstPage);
+    auto const firstPage = xrpl::keylet::nftokenPageMax(accountID).key;
+    auto const pageObject = createNftTokenPage(
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, firstPage
+    );
     ON_CALL(*backend_, doFetchLedgerObject(firstPage, 30, _))
         .WillByDefault(Return(pageObject.getSerializer().peekData()));
-    EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1 + kLIMIT);
+    EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1 + kLimit);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "limit": {}
-        }})JSON",
-        kACCOUNT,
-        kLIMIT
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "limit": {}
+            }})JSON",
+            kAccount,
+            kLimit
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
         EXPECT_EQ(output.result->as_object().at("account_nfts").as_array().size(), 20);
-        EXPECT_EQ(output.result->as_object().at("marker").as_string(), ripple::strHex(firstPage));
+        EXPECT_EQ(output.result->as_object().at("marker").as_string(), xrpl::strHex(firstPage));
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, Marker)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
     auto const pageObject = createNftTokenPage(
-        std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, std::nullopt
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, std::nullopt
     );
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAGE}, 30, _))
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPage}, 30, _))
         .WillByDefault(Return(pageObject.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "marker": "{}"
-        }})JSON",
-        kACCOUNT,
-        kPAGE
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "marker": "{}"
+            }})JSON",
+            kAccount,
+            kPage
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
         EXPECT_EQ(output.result->as_object().at("account_nfts").as_array().size(), 1);
     });
@@ -410,53 +413,59 @@ TEST_F(RPCAccountNFTsHandlerTest, Marker)
 
 TEST_F(RPCAccountNFTsHandlerTest, InvalidMarker)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "marker": "{}"
-        }})JSON",
-        kACCOUNT,
-        kINVALID_PAGE
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "marker": "{}"
+            }})JSON",
+            kAccount,
+            kInvalidPage
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "invalidParams");
-        EXPECT_EQ(err.at("error_message").as_string(), "Marker field does not match any valid Page ID");
+        EXPECT_EQ(
+            err.at("error_message").as_string(), "Marker field does not match any valid Page ID"
+        );
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, AccountWithNoNFT)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}"
-        }})JSON",
-        kACCOUNT
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}"
+            }})JSON",
+            kAccount
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
         EXPECT_EQ(output.result->as_object().at("account_nfts").as_array().size(), 0);
     });
@@ -464,43 +473,47 @@ TEST_F(RPCAccountNFTsHandlerTest, AccountWithNoNFT)
 
 TEST_F(RPCAccountNFTsHandlerTest, invalidPage)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
     auto const pageObject = createNftTokenPage(
-        std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, std::nullopt
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, std::nullopt
     );
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAGE}, 30, _))
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPage}, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "marker": "{}"
-        }})JSON",
-        kACCOUNT,
-        kPAGE
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "marker": "{}"
+            }})JSON",
+            kAccount,
+            kPage
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "invalidParams");
-        EXPECT_EQ(err.at("error_message").as_string(), "Marker matches Page ID from another Account");
+        EXPECT_EQ(
+            err.at("error_message").as_string(), "Marker matches Page ID from another Account"
+        );
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, LimitLessThanMin)
 {
-    static auto const kEXPECTED_OUTPUT = fmt::format(
+    static auto const kExpectedOutput = fmt::format(
         R"JSON({{
             "ledger_hash": "{}",
             "ledger_index": 30,
@@ -519,52 +532,54 @@ TEST_F(RPCAccountNFTsHandlerTest, LimitLessThanMin)
             ],
             "limit": {}
         }})JSON",
-        kLEDGER_HASH,
-        kACCOUNT,
-        kTOKEN_ID,
-        kFLAG,
-        kISSUER,
-        kTAX_ON,
-        kSERIAL,
-        AccountNFTsHandler::kLIMIT_MIN
+        kLedgerHash,
+        kAccount,
+        kTokenId,
+        kFlag,
+        kIssuer,
+        kTaxOn,
+        kSerial,
+        AccountNFTsHandler::kLimitMin
     );
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    auto const firstPage = ripple::keylet::nftpage_max(accountID).key;
+    auto const firstPage = xrpl::keylet::nftokenPageMax(accountID).key;
     auto const pageObject = createNftTokenPage(
-        std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, std::nullopt
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, std::nullopt
     );
     ON_CALL(*backend_, doFetchLedgerObject(firstPage, 30, _))
         .WillByDefault(Return(pageObject.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "limit": {}
-        }})JSON",
-        kACCOUNT,
-        AccountNFTsHandler::kLIMIT_MIN - 1
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "limit": {}
+            }})JSON",
+            kAccount,
+            AccountNFTsHandler::kLimitMin - 1
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCAccountNFTsHandlerTest, LimitMoreThanMax)
 {
-    static auto const kEXPECTED_OUTPUT = fmt::format(
+    static auto const kExpectedOutput = fmt::format(
         R"JSON({{
             "ledger_hash": "{}",
             "ledger_index": 30,
@@ -583,45 +598,47 @@ TEST_F(RPCAccountNFTsHandlerTest, LimitMoreThanMax)
             ],
             "limit": {}
         }})JSON",
-        kLEDGER_HASH,
-        kACCOUNT,
-        kTOKEN_ID,
-        kFLAG,
-        kISSUER,
-        kTAX_ON,
-        kSERIAL,
-        AccountNFTsHandler::kLIMIT_MAX
+        kLedgerHash,
+        kAccount,
+        kTokenId,
+        kFlag,
+        kIssuer,
+        kTaxOn,
+        kSerial,
+        AccountNFTsHandler::kLimitMax
     );
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kMAX_SEQ);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kMaxSeq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence).WillByDefault(Return(ledgerHeader));
 
-    auto const accountObject = createAccountRootObject(kACCOUNT, 0, 1, 10, 2, kTXN_ID, 3);
-    auto const accountID = getAccountIdWithString(kACCOUNT);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(accountID).key, 30, _))
+    auto const accountObject = createAccountRootObject(kAccount, 0, 1, 10, 2, kTxnId, 3);
+    auto const accountID = getAccountIdWithString(kAccount);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::account(accountID).key, 30, _))
         .WillByDefault(Return(accountObject.getSerializer().peekData()));
 
-    auto const firstPage = ripple::keylet::nftpage_max(accountID).key;
+    auto const firstPage = xrpl::keylet::nftokenPageMax(accountID).key;
     auto const pageObject = createNftTokenPage(
-        std::vector{std::make_pair<std::string, std::string>(kTOKEN_ID, "www.ok.com")}, std::nullopt
+        std::vector{std::make_pair<std::string, std::string>(kTokenId, "www.ok.com")}, std::nullopt
     );
     ON_CALL(*backend_, doFetchLedgerObject(firstPage, 30, _))
         .WillByDefault(Return(pageObject.getSerializer().peekData()));
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
-    static auto const kINPUT = json::parse(fmt::format(
-        R"JSON({{
-            "account": "{}",
-            "limit": {}
-        }})JSON",
-        kACCOUNT,
-        AccountNFTsHandler::kLIMIT_MAX + 1
-    ));
+    static auto const kInput = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "account": "{}",
+                "limit": {}
+            }})JSON",
+            kAccount,
+            AccountNFTsHandler::kLimitMax + 1
+        )
+    );
     auto const handler = AnyHandler{AccountNFTsHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output = handler.process(kINPUT, Context{yield});
+        auto const output = handler.process(kInput, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOutput));
     });
 }

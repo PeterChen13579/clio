@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/config/ConfigValue.hpp"
@@ -29,6 +10,10 @@
 #include <string_view>
 #include <vector>
 
+/**
+ * @brief Clio configuration: definitions of the supported keys, their types, constraints and
+ * defaults, and views for reading the parsed values
+ */
 namespace util::config {
 
 /**
@@ -48,7 +33,8 @@ public:
     Array(ConfigValue arg);
 
     /**
-     * @brief Extract array prefix from a key, For example for a key foo.[].bar the method will return foo.[]
+     * @brief Extract array prefix from a key, For example for a key foo.[].bar the method will
+     * return foo.[]
      * @note Provided key must contain '.[]'
      * @warning Be careful with string_view! Returned value is valid only while the key is valid
      *
@@ -70,7 +56,8 @@ public:
 
     /**
      * @brief Add null value to the array
-     * @note The error will be returned if item pattern of the array is neither optional nor has a default value
+     * @note The error will be returned if item pattern of the array is neither optional nor has a
+     * default value
      *
      * @param key An optional key which will be used for error message only (if any)
      * @return An error if any or nullopt if the operation succeeded

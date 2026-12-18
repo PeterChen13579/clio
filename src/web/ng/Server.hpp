@@ -1,27 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Taggable.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/log/Logger.hpp"
+#include "web/ProxyIpResolver.hpp"
+#include "web/interface/Concepts.hpp"
 #include "web/ng/Connection.hpp"
 #include "web/ng/MessageHandler.hpp"
 #include "web/ng/ProcessingPolicy.hpp"
@@ -33,7 +16,6 @@
 #include <boost/asio/spawn.hpp>
 #include <boost/asio/ssl/context.hpp>
 
-#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -42,30 +24,37 @@
 namespace web::ng {
 
 /**
- * @brief A tag class for server to help identify Server in templated code.
- */
-struct ServerTag {
-    virtual ~ServerTag() = default;
-};
-
-template <typename T>
-concept SomeServer = std::derived_from<T, ServerTag>;
-
-/**
  * @brief Web server class.
  */
 class Server : public ServerTag {
 public:
     /**
-     * @brief Check to perform for each new client connection. The check takes client ip as input and returns a Response
-     * if the check failed. Response will be sent to the client and the connection will be closed.
+     * @brief Check to perform for each new client connection. The check takes client ip as input
+     * and returns a Response if the check failed. Response will be sent to the client and the
+     * connection will be closed.
      */
     using OnConnectCheck = std::function<std::expected<void, Response>(Connection const&)>;
+
+    /**
+     * @brief Hook called when a connection's client ip changes (e.g. resolved from a proxy).
+     *
+     * The hook receives the old ip and the new ip.
+     */
+    using OnIpChangeHook = impl::ConnectionHandler::OnIpChangeHook;
 
     /**
      * @brief Hook called when any connection disconnects
      */
     using OnDisconnectHook = impl::ConnectionHandler::OnDisconnectHook;
+
+    /**
+     * @brief A struct that holds all the hooks for the server.
+     */
+    struct Hooks {
+        OnConnectCheck onConnectCheck;      ///< Check performed for each new client connection
+        OnIpChangeHook onIpChangeHook;      ///< Hook called when a connection's client ip changes
+        OnDisconnectHook onDisconnectHook;  ///< Hook called when a connection disconnects
+    };
 
 private:
     util::Logger log_{"WebServer"};
@@ -75,6 +64,7 @@ private:
     std::optional<boost::asio::ssl::context> sslContext_;
 
     util::TagDecoratorFactory tagDecoratorFactory_;
+    size_t maxSubscriptionSendQueueSize_;
 
     impl::ConnectionHandler connectionHandler_;
     boost::asio::ip::tcp::endpoint endpoint_;
@@ -91,12 +81,12 @@ public:
      * @param endpoint The endpoint to listen on.
      * @param sslContext The SSL context to use (optional).
      * @param processingPolicy The requests processing policy (parallel or sequential).
-     * @param parallelRequestLimit The limit of requests for one connection that can be processed in parallel. Only used
-     * if processingPolicy is parallel.
+     * @param parallelRequestLimit The limit of requests for one connection that can be processed in
+     * parallel. Only used if processingPolicy is parallel.
      * @param tagDecoratorFactory The tag decorator factory.
+     * @param proxyIpResolver The client ip resolver if a request was forwarded by a proxy
      * @param maxSubscriptionSendQueueSize The maximum size of the subscription send queue.
-     * @param onConnectCheck The check to perform on each connection.
-     * @param onDisconnectHook The hook to call on each disconnection.
+     * @param hooks The server hooks
      */
     Server(
         boost::asio::io_context& ctx,
@@ -105,9 +95,9 @@ public:
         ProcessingPolicy processingPolicy,
         std::optional<size_t> parallelRequestLimit,
         util::TagDecoratorFactory tagDecoratorFactory,
-        std::optional<size_t> maxSubscriptionSendQueueSize,
-        OnConnectCheck onConnectCheck,
-        OnDisconnectHook onDisconnectHook
+        ProxyIpResolver proxyIpResolver,
+        size_t maxSubscriptionSendQueueSize,
+        Hooks hooks
     );
 
     /**
@@ -116,7 +106,8 @@ public:
     Server(Server const&) = delete;
 
     /**
-     * @brief Move constructor is deleted because connectionHandler_ contains references to some fields of the Server.
+     * @brief Move constructor is deleted because connectionHandler_ contains references to some
+     * fields of the Server.
      */
     Server(Server&&) = delete;
 
@@ -158,8 +149,10 @@ public:
     run();
 
     /**
-     * @brief Stop the server. This method will asynchronously sleep unless all the users are disconnected.
-     * @note Stopping the server cause graceful shutdown of all connections. And rejecting new connections.
+     * @brief Stop the server. This method will asynchronously sleep unless all the users are
+     * disconnected.
+     * @note Stopping the server cause graceful shutdown of all connections. And rejecting new
+     * connections.
      *
      * @param yield The coroutine context.
      */
@@ -176,6 +169,7 @@ private:
  *
  * @param config The configuration.
  * @param onConnectCheck The check to perform on each client connection.
+ * @param onIpChangeHook The hook to call when a client's IP changes.
  * @param onDisconnectHook The hook to call when client disconnects.
  * @param context The boost::asio::io_context to use.
  *
@@ -185,6 +179,7 @@ std::expected<Server, std::string>
 makeServer(
     util::config::ClioConfigDefinition const& config,
     Server::OnConnectCheck onConnectCheck,
+    Server::OnIpChangeHook onIpChangeHook,
     Server::OnDisconnectHook onDisconnectHook,
     boost::asio::io_context& context
 );

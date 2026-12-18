@@ -1,27 +1,8 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/JS.hpp"
 #include "rpc/common/AnyHandler.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
 #include "rpc/handlers/Ledger.hpp"
 #include "util/HandlerBaseTestFixture.hpp"
@@ -31,9 +12,11 @@
 
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/backends/BoostJson.hpp>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/protocol/Indexes.h>
 #include <xrpl/protocol/LedgerFormats.h>
@@ -48,27 +31,28 @@
 
 namespace {
 
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kACCOUNT2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
-constexpr auto kLEDGER_HASH = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
-constexpr auto kINDEX1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
-constexpr auto kINDEX2 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515B1";
-constexpr auto kCURRENCY = "0158415500000000C1F76FF6ECB0BAC600000000";
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kAccount2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kLedgerHash = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
+constexpr auto kIndex1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
+constexpr auto kIndex2 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515B1";
+constexpr auto kCurrency = "0158415500000000C1F76FF6ECB0BAC600000000";
+constexpr auto kNftId = "05FB0EB4B899F056FA095537C5817163801F544BAFCEA39C995D76DB4D16F9DF";
 
-constexpr auto kRANGE_MIN = 10;
-constexpr auto kRANGE_MAX = 30;
+constexpr auto kRangeMin = 10;
+constexpr auto kRangeMax = 30;
+constexpr auto kApiVersion = 2;
 
 }  // namespace
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 
 struct RPCLedgerHandlerTest : HandlerBaseTest {
     RPCLedgerHandlerTest()
     {
-        backend_->setRange(kRANGE_MIN, kRANGE_MAX);
+        backend_->setRange(kRangeMin, kRangeMax);
     }
 
 protected:
@@ -83,7 +67,8 @@ struct LedgerParamTestCaseBundle {
 };
 
 // parameterized test cases for parameters check
-struct LedgerParameterTest : public RPCLedgerHandlerTest, public WithParamInterface<LedgerParamTestCaseBundle> {};
+struct LedgerParameterTest : public RPCLedgerHandlerTest,
+                             public WithParamInterface<LedgerParamTestCaseBundle> {};
 
 static auto
 generateTestValuesForParametersTest()
@@ -133,19 +118,22 @@ generateTestValuesForParametersTest()
         },
         {
             .testName = "LedgerHashInvalid",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": "x"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": "x"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledger_hashMalformed",
         },
         {
             .testName = "LedgerHashNotString",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": 123})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_hash": 123})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledger_hashNotString",
         },
         {
             .testName = "LedgerIndexNotInt",
-            .testJson = R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_index": "x"})JSON",
+            .testJson =
+                R"JSON({"account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "ledger_index": "x"})JSON",
             .expectedError = "invalidParams",
             .expectedErrorMessage = "ledgerIndexMalformed",
         },
@@ -180,7 +168,7 @@ INSTANTIATE_TEST_CASE_P(
     RPCLedgerGroup1,
     LedgerParameterTest,
     ValuesIn(generateTestValuesForParametersTest()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_P(LedgerParameterTest, InvalidParams)
@@ -188,7 +176,7 @@ TEST_P(LedgerParameterTest, InvalidParams)
     auto const testBundle = GetParam();
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(testBundle.testJson);
+        auto const req = boost::json::parse(testBundle.testJson);
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -200,16 +188,18 @@ TEST_P(LedgerParameterTest, InvalidParams)
 TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaIntSequence)
 {
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(std::nullopt));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(fmt::format(
-            R"JSON({{
-                "ledger_index": {}
-            }})JSON",
-            kRANGE_MAX
-        ));
+        auto const req = boost::json::parse(
+            fmt::format(
+                R"JSON({{
+                    "ledger_index": {}
+                }})JSON",
+                kRangeMax
+            )
+        );
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -221,16 +211,18 @@ TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaIntSequence)
 TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaStringSequence)
 {
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(std::nullopt));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(fmt::format(
-            R"JSON({{
-                "ledger_index": "{}"
-            }})JSON",
-            kRANGE_MAX
-        ));
+        auto const req = boost::json::parse(
+            fmt::format(
+                R"JSON({{
+                    "ledger_index": "{}"
+                }})JSON",
+                kRangeMax
+            )
+        );
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -242,16 +234,19 @@ TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaStringSequence)
 TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaHash)
 {
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _)).WillByDefault(Return(std::nullopt));
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillByDefault(Return(std::nullopt));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(fmt::format(
-            R"JSON({{
-                "ledger_hash": "{}"
-            }})JSON",
-            kLEDGER_HASH
-        ));
+        auto const req = boost::json::parse(
+            fmt::format(
+                R"JSON({{
+                    "ledger_hash": "{}"
+                }})JSON",
+                kLedgerHash
+            )
+        );
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -262,7 +257,7 @@ TEST_F(RPCLedgerHandlerTest, LedgerNotExistViaHash)
 
 TEST_F(RPCLedgerHandlerTest, Default)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -283,50 +278,51 @@ TEST_F(RPCLedgerHandlerTest, Default)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
         // remove human readable time, it is slightly different cross the platform
         EXPECT_EQ(output.result->as_object().at("ledger").as_object().erase("close_time_human"), 1);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 // fields not supported for specific value can be set to its default value
 TEST_F(RPCLedgerHandlerTest, ConditionallyNotSupportedFieldsDefaultValue)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillRepeatedly(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _))
+        .WillRepeatedly(Return(ledgerHeader));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "full": false,
                 "accounts": false,
                 "queue": false
             })JSON"
         );
-        auto output = handler.process(req, Context{yield});
+        auto const output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, QueryViaLedgerIndex)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
     ON_CALL(*backend_, fetchLedgerBySequence(15, _)).WillByDefault(Return(ledgerHeader));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(R"JSON({"ledger_index": 15})JSON");
+        auto const req = boost::json::parse(R"JSON({"ledger_index": 15})JSON");
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
         EXPECT_TRUE(output.result->as_object().contains("ledger"));
@@ -335,13 +331,15 @@ TEST_F(RPCLedgerHandlerTest, QueryViaLedgerIndex)
 
 TEST_F(RPCLedgerHandlerTest, QueryViaLedgerHash)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerByHash).Times(1);
-    ON_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kINDEX1}, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kIndex1}, _))
+        .WillByDefault(Return(ledgerHeader));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(fmt::format(R"JSON({{"ledger_hash": "{}" }})JSON", kINDEX1));
+        auto const req =
+            boost::json::parse(fmt::format(R"JSON({{"ledger_hash": "{}" }})JSON", kIndex1));
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
         EXPECT_TRUE(output.result->as_object().contains("ledger"));
@@ -350,7 +348,7 @@ TEST_F(RPCLedgerHandlerTest, QueryViaLedgerHash)
 
 TEST_F(RPCLedgerHandlerTest, BinaryTrue)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -361,26 +359,26 @@ TEST_F(RPCLedgerHandlerTest, BinaryTrue)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true
             })JSON"
         );
         auto const output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, TransactionsExpandBinary)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -401,21 +399,25 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandBinary)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{t1, t1}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{t1, t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -424,13 +426,13 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandBinary)
         );
         auto const output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, TransactionsExpandBinaryV2)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -453,34 +455,39 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandBinaryV2)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillOnce(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillOnce(Return(ledgerHeader));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
-    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillOnce(Return(std::vector{t1, t1}));
+    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillOnce(Return(std::vector{t1, t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
                 "transactions": true
             })JSON"
         );
-        auto const output = handler.process(req, Context{.yield = yield, .apiVersion = 2u});
+        auto const output =
+            handler.process(req, Context{.yield = yield, .apiVersion = kApiVersion});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinary)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -539,21 +546,25 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinary)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{t1}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": false,
                 "expand": true,
@@ -564,13 +575,49 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinary)
         ASSERT_TRUE(output);
         // remove human readable time, it is slightly different cross the platform
         EXPECT_EQ(output.result->as_object().at("ledger").as_object().erase("close_time_human"), 1);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
+    });
+}
+
+// xrpld injects the NFT synthetic fields into `ledger` transaction metadata since 3.4.0
+// (insertAllSyntheticInJson), matching what `tx` and `account_tx` already returned.
+TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryIncludesNFTokenID)
+{
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
+
+    auto tx = createAcceptNftBuyerOfferTxWithMetadata(kAccount, 1, 50, kNftId, kIndex1);
+    tx.ledgerSequence = kRangeMax;
+
+    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
+
+    runSpawn([&, this](auto yield) {
+        auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
+        auto const req = boost::json::parse(
+            R"JSON({
+                "binary": false,
+                "expand": true,
+                "transactions": true
+            })JSON"
+        );
+        auto const output = handler.process(req, Context{yield});
+        ASSERT_TRUE(output);
+
+        auto const& txs =
+            output.result->as_object().at("ledger").as_object().at("transactions").as_array();
+        ASSERT_EQ(txs.size(), 1);
+        EXPECT_EQ(
+            txs.at(0).as_object().at("metaData").as_object().at("nftoken_id").as_string(), kNftId
+        );
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryV2)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -595,8 +642,7 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryV2)
                         "hash": "70436A9332F7CD928FAEC1A41269A677739D8B11F108CE23AE23CBF0C9113F8C",
                         "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
                         "ledger_index": 30,
-                        "tx_json":
-                        {
+                        "tx_json": {
                             "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
                             "DeliverMax": "100",
                             "Destination": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
@@ -608,10 +654,8 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryV2)
                         "meta": {
                             "AffectedNodes": [
                                 {
-                                    "ModifiedNode":
-                                    {
-                                        "FinalFields":
-                                        {
+                                    "ModifiedNode": {
+                                        "FinalFields": {
                                             "Account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
                                             "Balance": "110"
                                         },
@@ -619,10 +663,8 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryV2)
                                     }
                                 },
                                 {
-                                    "ModifiedNode":
-                                    {
-                                        "FinalFields":
-                                        {
+                                    "ModifiedNode": {
+                                        "FinalFields": {
                                             "Account": "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun",
                                             "Balance": "30"
                                         },
@@ -639,71 +681,82 @@ TEST_F(RPCLedgerHandlerTest, TransactionsExpandNotBinaryV2)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillOnce(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillOnce(Return(ledgerHeader));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
-    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillOnce(Return(std::vector{t1}));
+    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillOnce(Return(std::vector{t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": false,
                 "expand": true,
                 "transactions": true
             })JSON"
         );
-        auto output = handler.process(req, Context{.yield = yield, .apiVersion = 2u});
+        auto output = handler.process(req, Context{.yield = yield, .apiVersion = kApiVersion});
         ASSERT_TRUE(output);
         // remove human readable time, it is slightly different cross the platform
         EXPECT_EQ(output.result->as_object().at("ledger").as_object().erase("close_time_human"), 1);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, TwoRequestInARowTransactionsExpandNotBinaryV2)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillOnce(Return(ledgerHeader));
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillOnce(Return(ledgerHeader));
 
-    auto const ledgerHeader2 = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX - 1, 10);
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX - 1, _)).WillOnce(Return(ledgerHeader2));
+    auto const ledgerHeader2 = createLedgerHeader(kLedgerHash, kRangeMax - 1, 10);
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(kRangeMax - 1, _)).WillOnce(Return(ledgerHeader2));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
-    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillOnce(Return(std::vector{t1}));
-    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX - 1, _)).WillOnce(Return(std::vector{t1}));
+    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillOnce(Return(std::vector{t1}));
+    EXPECT_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax - 1, _))
+        .WillOnce(Return(std::vector{t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": false,
                 "expand": true,
                 "transactions": true
             })JSON"
         );
-        auto output = handler.process(req, Context{.yield = yield, .apiVersion = 2u});
+        auto output = handler.process(req, Context{.yield = yield, .apiVersion = kApiVersion});
         ASSERT_TRUE(output);
 
-        auto const req2 = json::parse(fmt::format(
-            R"JSON({{
-                "binary": false,
-                "expand": true,
-                "transactions": true,
-                "ledger_index": {}
-            }})JSON",
-            kRANGE_MAX - 1
-        ));
-        auto output2 = handler.process(req2, Context{.yield = yield, .apiVersion = 2u});
+        auto const req2 = boost::json::parse(
+            fmt::format(
+                R"JSON({{
+                    "binary": false,
+                    "expand": true,
+                    "transactions": true,
+                    "ledger_index": {}
+                }})JSON",
+                kRangeMax - 1
+            )
+        );
+        auto output2 = handler.process(req2, Context{.yield = yield, .apiVersion = kApiVersion});
         ASSERT_TRUE(output2);
         EXPECT_NE(
             output.result->at("ledger").at("transactions").as_array()[0].at("close_time_iso"),
@@ -714,17 +767,17 @@ TEST_F(RPCLedgerHandlerTest, TwoRequestInARowTransactionsExpandNotBinaryV2)
 
 TEST_F(RPCLedgerHandlerTest, TransactionsNotExpand)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     EXPECT_CALL(*backend_, fetchAllTransactionHashesInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionHashesInLedger(kRANGE_MAX, _))
-        .WillByDefault(Return(std::vector{ripple::uint256{kINDEX1}, ripple::uint256{kINDEX2}}));
+    ON_CALL(*backend_, fetchAllTransactionHashesInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{xrpl::uint256{kIndex1}, xrpl::uint256{kIndex2}}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "transactions": true
             })JSON"
@@ -733,14 +786,14 @@ TEST_F(RPCLedgerHandlerTest, TransactionsNotExpand)
         ASSERT_TRUE(output);
         EXPECT_EQ(
             output.result->as_object().at("ledger").at("transactions"),
-            json::parse(fmt::format(R"JSON(["{}", "{}"])JSON", kINDEX1, kINDEX2))
+            boost::json::parse(fmt::format(R"JSON(["{}", "{}"])JSON", kIndex1, kIndex2))
         );
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, DiffNotBinary)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON([
             {
                 "object_id": "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515B1",
@@ -763,39 +816,44 @@ TEST_F(RPCLedgerHandlerTest, DiffNotBinary)
             }
         ])JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     std::vector<LedgerObject> los;
 
     EXPECT_CALL(*backend_, fetchLedgerDiff).Times(1);
 
-    los.push_back(LedgerObject{.key = ripple::uint256{kINDEX2}, .blob = Blob{}});  // NOLINT(modernize-use-emplace)
-    los.push_back(LedgerObject{
-        .key = ripple::uint256{kINDEX1},
-        .blob =
-            createAccountRootObject(kACCOUNT, ripple::lsfGlobalFreeze, 1, 10, 2, kINDEX1, 3).getSerializer().peekData()
-    });
+    los.push_back(
+        LedgerObject{.key = xrpl::uint256{kIndex2}, .blob = Blob{}}
+    );  // NOLINT(modernize-use-emplace)
+    los.push_back(
+        LedgerObject{
+            .key = xrpl::uint256{kIndex1},
+            .blob = createAccountRootObject(kAccount, xrpl::lsfGlobalFreeze, 1, 10, 2, kIndex1, 3)
+                        .getSerializer()
+                        .peekData(),
+        }
+    );
 
-    ON_CALL(*backend_, fetchLedgerDiff(kRANGE_MAX, _)).WillByDefault(Return(los));
+    ON_CALL(*backend_, fetchLedgerDiff(kRangeMax, _)).WillByDefault(Return(los));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "diff": true
             })JSON"
         );
         auto const output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result->at("ledger").at("diff"), json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(output.result->at("ledger").at("diff"), boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, DiffBinary)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON([
             {
                 "object_id": "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515B1",
@@ -807,26 +865,31 @@ TEST_F(RPCLedgerHandlerTest, DiffBinary)
             }
         ])JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     std::vector<LedgerObject> los;
 
     EXPECT_CALL(*backend_, fetchLedgerDiff).Times(1);
 
-    los.push_back(LedgerObject{.key = ripple::uint256{kINDEX2}, .blob = Blob{}});  // NOLINT(modernize-use-emplace)
-    los.push_back(LedgerObject{
-        .key = ripple::uint256{kINDEX1},
-        .blob =
-            createAccountRootObject(kACCOUNT, ripple::lsfGlobalFreeze, 1, 10, 2, kINDEX1, 3).getSerializer().peekData()
-    });
+    los.push_back(
+        LedgerObject{.key = xrpl::uint256{kIndex2}, .blob = Blob{}}
+    );  // NOLINT(modernize-use-emplace)
+    los.push_back(
+        LedgerObject{
+            .key = xrpl::uint256{kIndex1},
+            .blob = createAccountRootObject(kAccount, xrpl::lsfGlobalFreeze, 1, 10, 2, kIndex1, 3)
+                        .getSerializer()
+                        .peekData(),
+        }
+    );
 
-    ON_CALL(*backend_, fetchLedgerDiff(kRANGE_MAX, _)).WillByDefault(Return(los));
+    ON_CALL(*backend_, fetchLedgerDiff(kRangeMax, _)).WillByDefault(Return(los));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "diff": true,
                 "binary": true
@@ -834,13 +897,13 @@ TEST_F(RPCLedgerHandlerTest, DiffBinary)
         );
         auto const output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result->at("ledger").at("diff"), json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(output.result->at("ledger").at("diff"), boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsEmpty)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652",
             "ledger_index": 30,
@@ -899,21 +962,25 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsEmpty)
             }
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     TransactionAndMetadata t1;
-    t1.transaction = createPaymentTransactionObject(kACCOUNT, kACCOUNT2, 100, 3, kRANGE_MAX).getSerializer().peekData();
-    t1.metadata = createPaymentTransactionMetaObject(kACCOUNT, kACCOUNT2, 110, 30).getSerializer().peekData();
-    t1.ledgerSequence = kRANGE_MAX;
+    t1.transaction = createPaymentTransactionObject(kAccount, kAccount2, 100, 3, kRangeMax)
+                         .getSerializer()
+                         .peekData();
+    t1.metadata =
+        createPaymentTransactionMetaObject(kAccount, kAccount2, 110, 30).getSerializer().peekData();
+    t1.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{t1}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{t1}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": false,
                 "expand": true,
@@ -925,13 +992,13 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsEmpty)
         ASSERT_TRUE(output);
         // remove human readable time, it is slightly different cross the platform
         EXPECT_EQ(output.result->as_object().at("ledger").as_object().erase("close_time_human"), 1);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryFalse)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger": {
                 "account_hash": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -988,40 +1055,46 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryFalse)
             "validated": true
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // account doFetchLedgerObject
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
     auto const accountObject =
         createAccountRootObject(
-            kACCOUNT, 0, kRANGE_MAX, 200 /*balance*/, 2 /*owner object*/, kINDEX1, kRANGE_MAX - 1, 0
+            kAccount, 0, kRangeMax, 200 /*balance*/, 2 /*owner object*/, kIndex1, kRangeMax - 1, 0
         )
             .getSerializer()
             .peekData();
-    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRANGE_MAX, _)).WillByDefault(Return(accountObject));
+    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRangeMax, _))
+        .WillByDefault(Return(accountObject));
 
     // fee object 2*2+3->7 ; balance 200 - 7 -> 193
-    auto feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kRANGE_MAX, _)).WillByDefault(Return(feeBlob));
+    auto const feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kRangeMax, _))
+        .WillByDefault(Return(feeBlob));
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT2, 100, 300, 200).getSerializer().peekData();
-    tx.transaction = createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT2, 200, 300, true)
-                         .getSerializer()
-                         .peekData();
+    tx.metadata = createMetaDataForCreateOffer(kCurrency, kAccount2, 100, 300, 200)
+                      .getSerializer()
+                      .peekData();
+    tx.transaction =
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount2, 200, 300, true)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": false,
                 "expand": true,
@@ -1033,13 +1106,13 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryFalse)
         ASSERT_TRUE(output);
         // remove human readable time, it is slightly different cross the platform
         EXPECT_EQ(output.result->as_object().at("ledger").as_object().erase("close_time_human"), 1);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryTrue)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger": {
                 "closed": true,
@@ -1057,40 +1130,46 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryTrue)
             "validated": true
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // account doFetchLedgerObject
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
     auto const accountObject =
         createAccountRootObject(
-            kACCOUNT, 0, kRANGE_MAX, 200 /*balance*/, 2 /*owner object*/, kINDEX1, kRANGE_MAX - 1, 0
+            kAccount, 0, kRangeMax, 200 /*balance*/, 2 /*owner object*/, kIndex1, kRangeMax - 1, 0
         )
             .getSerializer()
             .peekData();
-    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRANGE_MAX, _)).WillByDefault(Return(accountObject));
+    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRangeMax, _))
+        .WillByDefault(Return(accountObject));
 
     // fee object 2*2+3->7 ; balance 200 - 7 -> 193
-    auto feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kRANGE_MAX, _)).WillByDefault(Return(feeBlob));
+    auto const feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kRangeMax, _))
+        .WillByDefault(Return(feeBlob));
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT2, 100, 300, 200).getSerializer().peekData();
-    tx.transaction = createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT2, 200, 300, true)
-                         .getSerializer()
-                         .peekData();
+    tx.metadata = createMetaDataForCreateOffer(kCurrency, kAccount2, 100, 300, 200)
+                      .getSerializer()
+                      .peekData();
+    tx.transaction =
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount2, 200, 300, true)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -1100,30 +1179,34 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsTrueBinaryTrue)
         );
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsIssuerIsSelf)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // issuer is self
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT, 100, 300, 200).getSerializer().peekData();
+    tx.metadata =
+        createMetaDataForCreateOffer(kCurrency, kAccount, 100, 300, 200).getSerializer().peekData();
     tx.transaction =
-        createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT, 200, 300).getSerializer().peekData();
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount, 200, 300)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -1133,17 +1216,17 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsIssuerIsSelf)
         );
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_FALSE(
-            output.result->as_object()["ledger"].as_object()["transactions"].as_array()[0].as_object().contains(
-                "owner_funds"
-            )
-        );
+        EXPECT_FALSE(output.result->as_object()["ledger"]
+                         .as_object()["transactions"]
+                         .as_array()[0]
+                         .as_object()
+                         .contains("owner_funds"));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsNotEnoughForReserve)
 {
-    static constexpr auto kEXPECTED_OUT =
+    static constexpr auto kExpectedOut =
         R"JSON({
             "ledger": {
                 "closed": true,
@@ -1161,38 +1244,46 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsNotEnoughForReserve)
             "validated": true
         })JSON";
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // account doFetchLedgerObject
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
     auto const accountObject =
-        createAccountRootObject(kACCOUNT, 0, kRANGE_MAX, 6 /*balance*/, 2 /*owner object*/, kINDEX1, kRANGE_MAX - 1, 0)
+        createAccountRootObject(
+            kAccount, 0, kRangeMax, 6 /*balance*/, 2 /*owner object*/, kIndex1, kRangeMax - 1, 0
+        )
             .getSerializer()
             .peekData();
-    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRANGE_MAX, _)).WillByDefault(Return(accountObject));
+    ON_CALL(*backend_, doFetchLedgerObject(accountKk, kRangeMax, _))
+        .WillByDefault(Return(accountObject));
 
     // fee object 2*2+3->7 ; balance 6 - 7 -> -1
-    auto feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kRANGE_MAX, _)).WillByDefault(Return(feeBlob));
+    auto const feeBlob = createLegacyFeeSettingBlob(1, 2 /*reserve inc*/, 3 /*reserve base*/, 4, 0);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kRangeMax, _))
+        .WillByDefault(Return(feeBlob));
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2);
 
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT2, 100, 300, 200).getSerializer().peekData();
-    tx.transaction = createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT2, 200, 300, true)
-                         .getSerializer()
-                         .peekData();
+    tx.metadata = createMetaDataForCreateOffer(kCurrency, kAccount2, 100, 300, 200)
+                      .getSerializer()
+                      .peekData();
+    tx.transaction =
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount2, 200, 300, true)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -1202,43 +1293,49 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsNotEnoughForReserve)
         );
         auto output = handler.process(req, Context{yield});
         ASSERT_TRUE(output);
-        EXPECT_EQ(*output.result, json::parse(kEXPECTED_OUT));
+        EXPECT_EQ(*output.result, boost::json::parse(kExpectedOut));
     });
 }
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsNotXRP)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // mock line
-    auto const line =
-        createRippleStateLedgerObject(kCURRENCY, kACCOUNT2, 50 /*balance*/, kACCOUNT, 10, kACCOUNT2, 20, kINDEX1, 123);
-    auto lineKey = ripple::keylet::line(
-                       getAccountIdWithString(kACCOUNT),
-                       getAccountIdWithString(kACCOUNT2),
-                       ripple::to_currency(std::string(kCURRENCY))
+    auto const line = createRippleStateLedgerObject(
+        kCurrency, kAccount2, 50 /*balance*/, kAccount, 10, kAccount2, 20, kIndex1, 123
+    );
+    auto const lineKey = xrpl::keylet::trustLine(
+                             getAccountIdWithString(kAccount),
+                             getAccountIdWithString(kAccount2),
+                             xrpl::toCurrency(std::string(kCurrency))
     )
-                       .key;
-    ON_CALL(*backend_, doFetchLedgerObject(lineKey, kRANGE_MAX, _))
+                             .key;
+    ON_CALL(*backend_, doFetchLedgerObject(lineKey, kRangeMax, _))
         .WillByDefault(Return(line.getSerializer().peekData()));
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1);
 
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT2, 100, 300, 200, true).getSerializer().peekData();
+    tx.metadata = createMetaDataForCreateOffer(kCurrency, kAccount2, 100, 300, 200, true)
+                      .getSerializer()
+                      .peekData();
     tx.transaction =
-        createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT2, 200, 300).getSerializer().peekData();
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount2, 200, 300)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -1261,47 +1358,52 @@ TEST_F(RPCLedgerHandlerTest, OwnerFundsNotXRP)
 
 TEST_F(RPCLedgerHandlerTest, OwnerFundsIgnoreFreezeLine)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, kRANGE_MAX);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, kRangeMax);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(1);
-    ON_CALL(*backend_, fetchLedgerBySequence(kRANGE_MAX, _)).WillByDefault(Return(ledgerHeader));
+    ON_CALL(*backend_, fetchLedgerBySequence(kRangeMax, _)).WillByDefault(Return(ledgerHeader));
 
     // mock line freeze
     auto const line = createRippleStateLedgerObject(
-        kCURRENCY,
-        kACCOUNT2,
+        kCurrency,
+        kAccount2,
         50 /*balance*/,
-        kACCOUNT,
+        kAccount,
         10,
-        kACCOUNT2,
+        kAccount2,
         20,
-        kINDEX1,
+        kIndex1,
         123,
-        ripple::lsfLowFreeze | ripple::lsfHighFreeze
+        xrpl::lsfLowFreeze | xrpl::lsfHighFreeze
     );
-    auto lineKey = ripple::keylet::line(
-                       getAccountIdWithString(kACCOUNT),
-                       getAccountIdWithString(kACCOUNT2),
-                       ripple::to_currency(std::string(kCURRENCY))
+    auto const lineKey = xrpl::keylet::trustLine(
+                             getAccountIdWithString(kAccount),
+                             getAccountIdWithString(kAccount2),
+                             xrpl::toCurrency(std::string(kCurrency))
     )
-                       .key;
-    ON_CALL(*backend_, doFetchLedgerObject(lineKey, kRANGE_MAX, _))
+                             .key;
+    ON_CALL(*backend_, doFetchLedgerObject(lineKey, kRangeMax, _))
         .WillByDefault(Return(line.getSerializer().peekData()));
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(1);
 
     TransactionAndMetadata tx;
-    tx.metadata = createMetaDataForCreateOffer(kCURRENCY, kACCOUNT2, 100, 300, 200, true).getSerializer().peekData();
+    tx.metadata = createMetaDataForCreateOffer(kCurrency, kAccount2, 100, 300, 200, true)
+                      .getSerializer()
+                      .peekData();
     tx.transaction =
-        createCreateOfferTransactionObject(kACCOUNT, 2, 100, kCURRENCY, kACCOUNT2, 200, 300).getSerializer().peekData();
+        createCreateOfferTransactionObject(kAccount, 2, 100, kCurrency, kAccount2, 200, 300)
+            .getSerializer()
+            .peekData();
     tx.date = 123456;
-    tx.ledgerSequence = kRANGE_MAX;
+    tx.ledgerSequence = kRangeMax;
 
     EXPECT_CALL(*backend_, fetchAllTransactionsInLedger).Times(1);
-    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRANGE_MAX, _)).WillByDefault(Return(std::vector{tx}));
+    ON_CALL(*backend_, fetchAllTransactionsInLedger(kRangeMax, _))
+        .WillByDefault(Return(std::vector{tx}));
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{LedgerHandler{backend_, mockAmendmentCenterPtr_}};
-        auto const req = json::parse(
+        auto const req = boost::json::parse(
             R"JSON({
                 "binary": true,
                 "expand": true,
@@ -1327,8 +1429,9 @@ struct RPCLedgerHandlerSpecCheckTestBundle {
     std::unordered_map<int64_t, std::vector<std::string>> expectedWarning;
 };
 
-struct RPCLedgerHandlerSpecCheckTest : ::testing::TestWithParam<RPCLedgerHandlerSpecCheckTestBundle> {
-    RpcSpec spec = LedgerHandler::spec(2);
+struct RPCLedgerHandlerSpecCheckTest
+    : ::testing::TestWithParam<RPCLedgerHandlerSpecCheckTestBundle> {
+    rpc::SpecView spec = LedgerHandler::spec(2);
 };
 
 INSTANTIATE_TEST_SUITE_P(
@@ -1339,22 +1442,26 @@ INSTANTIATE_TEST_SUITE_P(
         RPCLedgerHandlerSpecCheckTestBundle{
             "FullWarning",
             {{JS(full), false}},
-            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated), {"Field 'full' is deprecated."}}},
+            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated),
+              {"Field 'full' is deprecated."}}},
         },
         RPCLedgerHandlerSpecCheckTestBundle{
             "AccountsWarning",
             {{JS(accounts), false}},
-            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated), {"Field 'accounts' is deprecated."}}},
+            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated),
+              {"Field 'accounts' is deprecated."}}},
         },
         RPCLedgerHandlerSpecCheckTestBundle{
             "LedgerWarning",
             {{JS(ledger), false}},
-            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated), {"Field 'ledger' is deprecated."}}},
+            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated),
+              {"Field 'ledger' is deprecated."}}},
         },
         RPCLedgerHandlerSpecCheckTestBundle{
             "TypeWarning",
             {{JS(type), false}},
-            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated), {"Field 'type' is deprecated."}}},
+            {{static_cast<int64_t>(WarningCode::WarnRpcDeprecated),
+              {"Field 'type' is deprecated."}}},
         },
         RPCLedgerHandlerSpecCheckTestBundle{
             "MultipleWarnings",
@@ -1363,12 +1470,14 @@ INSTANTIATE_TEST_SUITE_P(
               {"Field 'full' is deprecated.", "Field 'type' is deprecated."}}},
         }
     ),
-    [](testing::TestParamInfo<RPCLedgerHandlerSpecCheckTestBundle> const& info) { return info.param.name; }
+    [](testing::TestParamInfo<RPCLedgerHandlerSpecCheckTestBundle> const& info) {
+        return info.param.name;
+    }
 );
 
 TEST_P(RPCLedgerHandlerSpecCheckTest, CheckSpec)
 {
-    auto const warnings = spec.check(GetParam().json);
+    auto const warnings = rpc::spec::toJsonArray(spec.check(GetParam().json));
     ASSERT_EQ(warnings.size(), GetParam().expectedWarning.size());
     for (auto const& warn : warnings) {
         ASSERT_TRUE(warn.is_object());

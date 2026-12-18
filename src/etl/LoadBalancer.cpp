@@ -1,31 +1,12 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "etl/LoadBalancer.hpp"
 
 #include "data/BackendInterface.hpp"
 #include "etl/ETLState.hpp"
+#include "etl/InitialLoadObserverInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "etl/NetworkValidatedLedgersInterface.hpp"
 #include "etl/Source.hpp"
-#include "etlng/LoadBalancerInterface.hpp"
 #include "feed/SubscriptionManagerInterface.hpp"
-#include "rpc/Errors.hpp"
 #include "util/Assert.hpp"
 #include "util/CoroutineGroup.hpp"
 #include "util/Profiler.hpp"
@@ -44,7 +25,8 @@
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
 #include <boost/json/value_to.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
+#include <rpcspec/Errors.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -57,7 +39,6 @@
 #include <string>
 #include <thread>
 #include <utility>
-#include <variant>
 #include <vector>
 
 using namespace util::config;
@@ -65,7 +46,7 @@ using util::prometheus::Labels;
 
 namespace etl {
 
-std::shared_ptr<etlng::LoadBalancerInterface>
+std::shared_ptr<LoadBalancerInterface>
 LoadBalancer::makeLoadBalancer(
     ClioConfigDefinition const& config,
     boost::asio::io_context& ioc,
@@ -111,7 +92,8 @@ LoadBalancer::LoadBalancer(
           .retries = PrometheusService::counterInt(
               "forwarding_retries_counter",
               Labels(),
-              "The number of retries before a forwarded request was successful. Initial attempt excluded"
+              "The number of retries before a forwarded request was successful. Initial attempt "
+              "excluded"
           ),
           .cacheHit = PrometheusService::counterInt(
               "forwarding_cache_hit_counter",
@@ -122,7 +104,7 @@ LoadBalancer::LoadBalancer(
               "forwarding_cache_miss_counter",
               Labels(),
               "The number of requests that were not served from the cache"
-          )
+          ),
       }
 {
     auto const forwardingCacheTimeout = config.get<float>("forwarding.cache_timeout");
@@ -147,7 +129,9 @@ LoadBalancer::LoadBalancer(
         LOG(log_.warn()) << log;
 
         if (!allowNoEtl) {
-            LOG(log_.error()) << "Set allow_no_etl as true in config to allow clio run without valid ETL sources.";
+            LOG(
+                log_.error()
+            ) << "Set allow_no_etl as true in config to allow clio run without valid ETL sources.";
             throw std::logic_error("ETL configuration error.");
         }
     };
@@ -155,15 +139,14 @@ LoadBalancer::LoadBalancer(
     auto const forwardingTimeout =
         ClioConfigDefinition::toMilliseconds(config.get<float>("forwarding.request_timeout"));
     auto const etlArray = config.getArray("etl_sources");
-    for (auto it = etlArray.begin<ObjectView>(); it != etlArray.end<ObjectView>(); ++it) {
+    for (auto const& sourceConfig : etlArray.objects()) {
         auto source = sourceFactory(
-            *it,
+            sourceConfig,
             ioc,
-            backend,
             subscriptions,
             validatedLedgers,
             forwardingTimeout,
-            [this]() {
+            [this] {
                 if (not hasForwardingSource_.lock().get())
                     chooseForwardingSource();
             },
@@ -171,7 +154,7 @@ LoadBalancer::LoadBalancer(
                 if (wasForwarding)
                     chooseForwardingSource();
             },
-            [this]() {
+            [this] {
                 if (forwardingCache_.has_value())
                     forwardingCache_->invalidate();
             }
@@ -184,11 +167,15 @@ LoadBalancer::LoadBalancer(
             LOG(log_.warn()) << "Failed to fetch ETL state from source = " << source->toString()
                              << " Please check the configuration and network";
         } else if (etlState_ && etlState_->networkID != stateOpt->networkID) {
-            checkOnETLFailure(fmt::format(
-                "ETL sources must be on the same network. Source network id = {} does not match others network id = {}",
-                stateOpt->networkID,
-                etlState_->networkID
-            ));
+            checkOnETLFailure(
+                fmt::format(
+                    "ETL sources must be on the same network. Source network id = {} does not "
+                    "match others network id "
+                    "= {}",
+                    stateOpt->networkID,
+                    etlState_->networkID
+                )
+            );
         } else {
             etlState_ = stateOpt;
         }
@@ -197,8 +184,11 @@ LoadBalancer::LoadBalancer(
         LOG(log_.info()) << "Added etl source - " << sources_.back()->toString();
     }
 
-    if (!etlState_)
-        checkOnETLFailure("Failed to fetch ETL state from any source. Please check the configuration and network");
+    if (!etlState_) {
+        checkOnETLFailure(
+            "Failed to fetch ETL state from any source. Please check the configuration and network"
+        );
+    }
 
     if (sources_.empty())
         checkOnETLFailure("No ETL sources configured. Please check the configuration");
@@ -210,26 +200,33 @@ LoadBalancer::LoadBalancer(
     }
 }
 
-std::vector<std::string>
-LoadBalancer::loadInitialLedger(uint32_t sequence, std::chrono::steady_clock::duration retryAfter)
+InitialLedgerLoadResult
+LoadBalancer::loadInitialLedger(
+    uint32_t sequence,
+    InitialLoadObserverInterface& loadObserver,
+    std::chrono::steady_clock::duration retryAfter
+)
 {
-    std::vector<std::string> response;
-    execute(
-        [this, &response, &sequence](auto& source) {
-            auto [data, res] = source->loadInitialLedger(sequence, downloadRanges_);
+    InitialLedgerLoadResult response;
 
-            if (!res) {
+    execute(
+        [this, &response, &sequence, &loadObserver](auto& source) {
+            auto res = source->loadInitialLedger(sequence, downloadRanges_, loadObserver);
+
+            if (not res.has_value() and res.error() == InitialLedgerLoadError::Errored) {
                 LOG(log_.error()) << "Failed to download initial ledger."
-                                  << " Sequence = " << sequence << " source = " << source->toString();
-            } else {
-                response = std::move(data);
+                                  << " Sequence = " << sequence
+                                  << " source = " << source->toString();
+                return false;  // should retry on error
             }
 
-            return res;
+            response = std::move(res);  // cancelled or data received
+            return true;
         },
         sequence,
         retryAfter
     );
+
     return response;
 }
 
@@ -244,7 +241,8 @@ LoadBalancer::fetchLedger(
     GetLedgerResponseType response;
     execute(
         [&response, ledgerSequence, getObjects, getObjectNeighbors, log = log_](auto& source) {
-            auto [status, data] = source->fetchLedger(ledgerSequence, getObjects, getObjectNeighbors);
+            auto [status, data] =
+                source->fetchLedger(ledgerSequence, getObjects, getObjectNeighbors);
             response = std::move(data);
             if (status.ok() && response.validated()) {
                 LOG(log.info()) << "Successfully fetched ledger = " << ledgerSequence
@@ -252,8 +250,10 @@ LoadBalancer::fetchLedger(
                 return true;
             }
 
-            LOG(log.warn()) << "Could not fetch ledger " << ledgerSequence << ", Reply: " << response.DebugString()
-                            << ", error_code: " << status.error_code() << ", error_msg: " << status.error_message()
+            LOG(log.warn()) << "Could not fetch ledger " << ledgerSequence
+                            << ", Reply: " << response.DebugString()
+                            << ", error_code: " << status.error_code()
+                            << ", error_msg: " << status.error_message()
                             << ", source = " << source->toString();
             return false;
         },
@@ -264,7 +264,7 @@ LoadBalancer::fetchLedger(
 }
 
 std::expected<boost::json::object, rpc::CombinedError>
-LoadBalancer::forwardToRippled(
+LoadBalancer::forwardToXrpld(
     boost::json::object const& request,
     std::optional<std::string> const& clientIp,
     bool isAdmin,
@@ -275,42 +275,50 @@ LoadBalancer::forwardToRippled(
         return std::unexpected{rpc::ClioError::RpcCommandIsMissing};
 
     auto const cmd = boost::json::value_to<std::string>(request.at("command"));
-
-    if (forwardingCache_ and forwardingCache_->shouldCache(cmd)) {
-        bool servedFromCache = true;
-        auto updater =
-            [this, &request, &clientIp, &servedFromCache, isAdmin](boost::asio::yield_context yield
-            ) -> std::expected<util::ResponseExpirationCache::EntryData, util::ResponseExpirationCache::Error> {
-            servedFromCache = false;
-            auto result = forwardToRippledImpl(request, clientIp, isAdmin, yield);
-            if (result.has_value()) {
-                return util::ResponseExpirationCache::EntryData{
-                    .lastUpdated = std::chrono::steady_clock::now(), .response = std::move(result).value()
-                };
-            }
-            return std::unexpected{
-                util::ResponseExpirationCache::Error{.status = rpc::Status{result.error()}, .warnings = {}}
-            };
-        };
-
-        auto result = forwardingCache_->getOrUpdate(
-            yield,
-            cmd,
-            std::move(updater),
-            [](util::ResponseExpirationCache::EntryData const& entry) { return not entry.response.contains("error"); }
-        );
-        if (servedFromCache) {
-            ++forwardingCounters_.cacheHit.get();
+    if (shouldUseCache(isAdmin)) {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        if (auto cachedResponse = forwardingCache_->get(cmd, request); cachedResponse) {
+            forwardingCounters_.cacheHit.get() += 1;
+            return *std::move(cachedResponse);
         }
-        if (result.has_value()) {
-            return std::move(result).value();
+    }
+    forwardingCounters_.cacheMiss.get() += 1;
+
+    ASSERT(not sources_.empty(), "ETL sources must be configured to forward requests.");
+    std::size_t sourceIdx = randomGenerator_->uniform(0ul, sources_.size() - 1);
+
+    auto numAttempts = 0u;
+
+    auto xUserValue = isAdmin ? kAdminForwardingXUserValue : kUserForwardingXUserValue;
+
+    std::optional<boost::json::object> response;
+    rpc::ClioError error = rpc::ClioError::RpcForwardingConnectionError;
+    while (numAttempts < sources_.size()) {
+        auto [res, duration] = util::timed([&] {
+            return sources_[sourceIdx]->forwardToXrpld(request, clientIp, xUserValue, yield);
+        });
+        if (res) {
+            forwardingCounters_.successDuration.get() += duration;
+            response = std::move(res).value();
+            break;
         }
-        auto const combinedError = result.error().status.code;
-        ASSERT(std::holds_alternative<rpc::ClioError>(combinedError), "There could be only ClioError here");
-        return std::unexpected{std::get<rpc::ClioError>(combinedError)};
+        forwardingCounters_.failDuration.get() += duration;
+        ++forwardingCounters_.retries.get();
+        error = std::max(error, res.error());  // Choose the best result between all sources
+
+        sourceIdx = (sourceIdx + 1) % sources_.size();
+        ++numAttempts;
     }
 
-    return forwardToRippledImpl(request, clientIp, isAdmin, yield);
+    if (response) {
+        if (shouldUseCache(isAdmin) and not response->contains("error")) {
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+            forwardingCache_->put(cmd, request, *response);
+        }
+        return *std::move(response);
+    }
+
+    return std::unexpected{error};
 }
 
 boost::json::value
@@ -325,7 +333,11 @@ LoadBalancer::toJson() const
 
 template <typename Func>
 void
-LoadBalancer::execute(Func f, uint32_t ledgerSequence, std::chrono::steady_clock::duration retryAfter)
+LoadBalancer::execute(
+    Func f,
+    uint32_t ledgerSequence,
+    std::chrono::steady_clock::duration retryAfter
+)
 {
     ASSERT(not sources_.empty(), "ETL sources must be configured to execute functions.");
     size_t sourceIdx = randomGenerator_->uniform(0ul, sources_.size() - 1);
@@ -338,7 +350,7 @@ LoadBalancer::execute(Func f, uint32_t ledgerSequence, std::chrono::steady_clock
         LOG(log_.debug()) << "Attempting to execute func. ledger sequence = " << ledgerSequence
                           << " - source = " << source->toString();
         // Originally, it was (source->hasLedger(ledgerSequence) || true)
-        /* Sometimes rippled has ledger but doesn't actually know. However,
+        /* Sometimes xrpld has ledger but doesn't actually know. However,
         but this does NOT happen in the normal case and is safe to remove
         This || true is only needed when loading full history standalone */
         if (source->hasLedger(ledgerSequence)) {
@@ -358,8 +370,11 @@ LoadBalancer::execute(Func f, uint32_t ledgerSequence, std::chrono::steady_clock
         sourceIdx = (sourceIdx + 1) % sources_.size();
         numAttempts++;
         if (numAttempts % sources_.size() == 0) {
-            LOG(log_.info()) << "Ledger sequence " << ledgerSequence
-                             << " is not yet available from any configured sources. Sleeping and trying again";
+            LOG(
+                log_.info()
+            ) << "Ledger sequence "
+              << ledgerSequence
+              << " is not yet available from any configured sources. Sleeping and trying again";
             std::this_thread::sleep_for(retryAfter);
         }
     }
@@ -380,7 +395,9 @@ LoadBalancer::stop(boost::asio::yield_context yield)
 {
     util::CoroutineGroup group{yield};
     std::ranges::for_each(sources_, [&group, yield](auto& source) {
-        group.spawn(yield, [&source](boost::asio::yield_context innerYield) { source->stop(innerYield); });
+        group.spawn(yield, [&source](boost::asio::yield_context innerYield) {
+            source->stop(innerYield);
+        });
     });
     group.asyncWait(yield);
 }
@@ -401,47 +418,10 @@ LoadBalancer::chooseForwardingSource()
     }
 }
 
-std::expected<boost::json::object, rpc::CombinedError>
-LoadBalancer::forwardToRippledImpl(
-    boost::json::object const& request,
-    std::optional<std::string> const& clientIp,
-    bool const isAdmin,
-    boost::asio::yield_context yield
-)
+bool
+LoadBalancer::shouldUseCache(bool isAdmin) const
 {
-    ++forwardingCounters_.cacheMiss.get();
-
-    ASSERT(not sources_.empty(), "ETL sources must be configured to forward requests.");
-    std::size_t sourceIdx = randomGenerator_->uniform(0ul, sources_.size() - 1);
-
-    auto numAttempts = 0u;
-
-    auto xUserValue = isAdmin ? kADMIN_FORWARDING_X_USER_VALUE : kUSER_FORWARDING_X_USER_VALUE;
-
-    std::optional<boost::json::object> response;
-    rpc::ClioError error = rpc::ClioError::EtlConnectionError;
-    while (numAttempts < sources_.size()) {
-        auto [res, duration] =
-            util::timed([&]() { return sources_[sourceIdx]->forwardToRippled(request, clientIp, xUserValue, yield); });
-
-        if (res) {
-            forwardingCounters_.successDuration.get() += duration;
-            response = std::move(res).value();
-            break;
-        }
-        forwardingCounters_.failDuration.get() += duration;
-        ++forwardingCounters_.retries.get();
-        error = std::max(error, res.error());  // Choose the best result between all sources
-
-        sourceIdx = (sourceIdx + 1) % sources_.size();
-        ++numAttempts;
-    }
-
-    if (response.has_value()) {
-        return std::move(response).value();
-    }
-
-    return std::unexpected{error};
+    return forwardingCache_.has_value() and not isAdmin;
 }
 
 }  // namespace etl

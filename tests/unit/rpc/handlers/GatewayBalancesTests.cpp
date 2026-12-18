@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/common/AnyHandler.hpp"
@@ -27,13 +8,15 @@
 #include "util/TestObject.hpp"
 
 #include <boost/json/parse.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/protocol/Indexes.h>
 #include <xrpl/protocol/LedgerFormats.h>
 #include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/MPTAmount.h>
+#include <xrpl/protocol/MPTIssue.h>
 #include <xrpl/protocol/SField.h>
 #include <xrpl/protocol/STAmount.h>
 #include <xrpl/protocol/STObject.h>
@@ -47,19 +30,19 @@
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 
 namespace {
 
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kACCOUNT2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
-constexpr auto kACCOUNT3 = "raHGBERMka3KZsfpTQUAtumxmvpqhFLyrk";
-constexpr auto kISSUER = "rK9DrarGKnVEo2nYp5MfVRXRYf5yRX3mwD";
-constexpr auto kLEDGER_HASH = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
-constexpr auto kINDEX1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
-constexpr auto kINDEX2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
-constexpr auto kTXN_ID = "E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879";
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kAccount2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kAccount3 = "raHGBERMka3KZsfpTQUAtumxmvpqhFLyrk";
+constexpr auto kIssuer = "rK9DrarGKnVEo2nYp5MfVRXRYf5yRX3mwD";
+constexpr auto kLedgerHash = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
+constexpr auto kIndex1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
+constexpr auto kIndex2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
+constexpr auto kTxnId = "E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879";
+constexpr auto kApiVersion = 2;
 
 struct ParameterTestBundle {
     std::string testName;
@@ -77,15 +60,18 @@ struct RPCGatewayBalancesHandlerTest : HandlerBaseTest {
     }
 };
 
-struct ParameterTest : public RPCGatewayBalancesHandlerTest, public WithParamInterface<ParameterTestBundle> {};
+struct ParameterTest : public RPCGatewayBalancesHandlerTest,
+                       public WithParamInterface<ParameterTestBundle> {};
 
 TEST_P(ParameterTest, CheckError)
 {
     auto bundle = GetParam();
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
-        auto const output =
-            handler.process(json::parse(bundle.testJson), Context{.yield = yield, .apiVersion = bundle.apiVersion});
+        auto const output = handler.process(
+            boost::json::parse(bundle.testJson),
+            Context{.yield = yield, .apiVersion = bundle.apiVersion}
+        );
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), bundle.expectedError);
@@ -103,14 +89,14 @@ generateParameterTestBundles()
                 "account": 1213
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accountNotString"
+            .expectedErrorMessage = "accountNotString",
         },
         ParameterTestBundle{
             .testName = "AccountMissing",
             .testJson = R"JSON({
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Required field 'account' missing"
+            .expectedErrorMessage = "Required field 'account' missing",
         },
         ParameterTestBundle{
             .testName = "AccountInvalid",
@@ -118,7 +104,7 @@ generateParameterTestBundles()
                 "account": "1213"
             })JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accountMalformed"
+            .expectedErrorMessage = "accountMalformed",
         },
         ParameterTestBundle{
             .testName = "LedgerIndexInvalid",
@@ -127,10 +113,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "ledger_index": "meh"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "ledgerIndexMalformed"
+            .expectedErrorMessage = "ledgerIndexMalformed",
         },
         ParameterTestBundle{
             .testName = "LedgerHashInvalid",
@@ -139,10 +125,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "ledger_hash": "meh"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "ledger_hashMalformed"
+            .expectedErrorMessage = "ledger_hashMalformed",
         },
         ParameterTestBundle{
             .testName = "LedgerHashNotString",
@@ -151,10 +137,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "ledger_hash": 12
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "ledger_hashNotString"
+            .expectedErrorMessage = "ledger_hashNotString",
         },
         ParameterTestBundle{
             .testName = "WalletsNotStringOrArrayV1",
@@ -163,10 +149,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": 12
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidHotWallet",
-            .expectedErrorMessage = "hotwalletNotStringOrArray"
+            .expectedErrorMessage = "hotwalletNotStringOrArray",
         },
         ParameterTestBundle{
             .testName = "WalletsNotStringAccountV1",
@@ -175,10 +161,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": [12]
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidHotWallet",
-            .expectedErrorMessage = "hotwalletMalformed"
+            .expectedErrorMessage = "hotwalletMalformed",
         },
         ParameterTestBundle{
             .testName = "WalletsInvalidAccountV1",
@@ -187,10 +173,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": ["12"]
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidHotWallet",
-            .expectedErrorMessage = "hotwalletMalformed"
+            .expectedErrorMessage = "hotwalletMalformed",
         },
         ParameterTestBundle{
             .testName = "WalletInvalidAccountV1",
@@ -199,10 +185,10 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": "12"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidHotWallet",
-            .expectedErrorMessage = "hotwalletMalformed"
+            .expectedErrorMessage = "hotwalletMalformed",
         },
         ParameterTestBundle{
             .testName = "WalletsNotStringOrArrayV2",
@@ -211,11 +197,11 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": 12
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
             .expectedErrorMessage = "hotwalletNotStringOrArray",
-            .apiVersion = 2u
+            .apiVersion = kApiVersion,
         },
         ParameterTestBundle{
             .testName = "WalletsNotStringAccountV2",
@@ -224,11 +210,11 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": [12]
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
             .expectedErrorMessage = "hotwalletMalformed",
-            .apiVersion = 2u
+            .apiVersion = kApiVersion,
         },
         ParameterTestBundle{
             .testName = "WalletsInvalidAccountV2",
@@ -237,11 +223,11 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": ["12"]
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
             .expectedErrorMessage = "hotwalletMalformed",
-            .apiVersion = 2u
+            .apiVersion = kApiVersion,
         },
         ParameterTestBundle{
             .testName = "WalletInvalidAccountV2",
@@ -250,11 +236,11 @@ generateParameterTestBundles()
                     "account": "{}",
                     "hotwallet": "12"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
             .expectedError = "invalidParams",
             .expectedErrorMessage = "hotwalletMalformed",
-            .apiVersion = 2u
+            .apiVersion = kApiVersion,
         },
     };
 }
@@ -263,26 +249,29 @@ INSTANTIATE_TEST_SUITE_P(
     RPCGatewayBalancesHandler,
     ParameterTest,
     testing::ValuesIn(generateParameterTestBundles()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_F(RPCGatewayBalancesHandlerTest, LedgerNotFoundViaStringIndex)
 {
     auto const seq = 123;
 
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _)).WillOnce(Return(std::optional<ripple::LedgerHeader>{}));
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _))
+        .WillOnce(Return(std::optional<xrpl::LedgerHeader>{}));
 
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}",
-                    "ledger_index": "{}"
-                }})JSON",
-                kACCOUNT,
-                seq
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}",
+                        "ledger_index": "{}"
+                    }})JSON",
+                    kAccount,
+                    seq
+                )
+            ),
             Context{yield}
         );
         ASSERT_FALSE(output);
@@ -296,19 +285,22 @@ TEST_F(RPCGatewayBalancesHandlerTest, LedgerNotFoundViaIntIndex)
 {
     auto const seq = 123;
 
-    EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _)).WillOnce(Return(std::optional<ripple::LedgerHeader>{}));
+    EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _))
+        .WillOnce(Return(std::optional<xrpl::LedgerHeader>{}));
 
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}",
-                    "ledger_index": {}
-                }})JSON",
-                kACCOUNT,
-                seq
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}",
+                        "ledger_index": {}
+                    }})JSON",
+                    kAccount,
+                    seq
+                )
+            ),
             Context{yield}
         );
         ASSERT_FALSE(output);
@@ -320,20 +312,22 @@ TEST_F(RPCGatewayBalancesHandlerTest, LedgerNotFoundViaIntIndex)
 
 TEST_F(RPCGatewayBalancesHandlerTest, LedgerNotFoundViaHash)
 {
-    EXPECT_CALL(*backend_, fetchLedgerByHash(ripple::uint256{kLEDGER_HASH}, _))
-        .WillOnce(Return(std::optional<ripple::LedgerHeader>{}));
+    EXPECT_CALL(*backend_, fetchLedgerByHash(xrpl::uint256{kLedgerHash}, _))
+        .WillOnce(Return(std::optional<xrpl::LedgerHeader>{}));
 
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}",
-                    "ledger_hash": "{}"
-                }})JSON",
-                kACCOUNT,
-                kLEDGER_HASH
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}",
+                        "ledger_hash": "{}"
+                    }})JSON",
+                    kAccount,
+                    kLedgerHash
+                )
+            ),
             Context{yield}
         );
         ASSERT_FALSE(output);
@@ -347,39 +341,43 @@ TEST_F(RPCGatewayBalancesHandlerTest, AccountNotFound)
 {
     auto const seq = 300;
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, seq);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, seq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _)).WillOnce(Return(ledgerHeader));
 
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
-    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _)).WillOnce(Return(std::optional<Blob>{}));
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
+    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _))
+        .WillOnce(Return(std::optional<Blob>{}));
 
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}"
-                }})JSON",
-                kACCOUNT
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}"
+                    }})JSON",
+                    kAccount
+                )
+            ),
             Context{yield}
         );
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "actNotFound");
-        EXPECT_EQ(err.at("error_message").as_string(), "accountNotFound");
+        EXPECT_EQ(err.at("error_message").as_string(), "Account not found.");
     });
 }
 
 struct NormalTestBundle {
     std::string testName;
-    ripple::STObject mockedDir;
-    std::vector<ripple::STObject> mockedObjects;
+    xrpl::STObject mockedDir;
+    std::vector<xrpl::STObject> mockedObjects;
     std::string expectedJson;
     std::string hotwallet;
 };
 
-struct NormalPathTest : public RPCGatewayBalancesHandlerTest, public WithParamInterface<NormalTestBundle> {};
+struct NormalPathTest : public RPCGatewayBalancesHandlerTest,
+                        public WithParamInterface<NormalTestBundle> {};
 
 TEST_P(NormalPathTest, CheckOutput)
 {
@@ -387,16 +385,17 @@ TEST_P(NormalPathTest, CheckOutput)
     auto const seq = 300;
 
     // return valid ledgerHeader
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, seq);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, seq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _)).WillOnce(Return(ledgerHeader));
 
     // return valid account
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
-    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _)).WillOnce(Return(Blob{'f', 'a', 'k', 'e'}));
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
+    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _))
+        .WillOnce(Return(Blob{'f', 'a', 'k', 'e'}));
 
     // return valid owner dir
-    auto const ownerDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}}, kINDEX1);
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
+    auto const ownerDir = createOwnerDirLedgerObject({xrpl::uint256{kIndex2}}, kIndex1);
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
     EXPECT_CALL(*backend_, doFetchLedgerObject(ownerDirKk, seq, _))
         .WillOnce(Return(bundle.mockedDir.getSerializer().peekData()));
 
@@ -409,55 +408,74 @@ TEST_P(NormalPathTest, CheckOutput)
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}",
-                    {}
-                }})JSON",
-                kACCOUNT,
-                bundle.hotwallet
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}",
+                        {}
+                    }})JSON",
+                    kAccount,
+                    bundle.hotwallet
+                )
+            ),
             Context{yield}
         );
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result.value(), json::parse(bundle.expectedJson));
+        EXPECT_EQ(output.result.value(), boost::json::parse(bundle.expectedJson));
     });
 }
 
 static auto
 generateNormalPathTestBundles()
 {
-    auto frozenState = createRippleStateLedgerObject("JPY", kISSUER, -50, kACCOUNT, 10, kACCOUNT3, 20, kTXN_ID, 123);
-    frozenState.setFieldU32(ripple::sfFlags, ripple::lsfLowFreeze);
+    auto frozenState = createRippleStateLedgerObject(
+        "JPY", kIssuer, -50, kAccount, 10, kAccount3, 20, kTxnId, 123
+    );
+    frozenState.setFieldU32(xrpl::sfFlags, xrpl::lsfLowFreeze);
 
-    auto overflowState = createRippleStateLedgerObject("JPY", kISSUER, 50, kACCOUNT, 10, kACCOUNT3, 20, kTXN_ID, 123);
+    auto overflowState =
+        createRippleStateLedgerObject("JPY", kIssuer, 50, kAccount, 10, kAccount3, 20, kTxnId, 123);
     int64_t const min64 = -9922966390934554;
-    overflowState.setFieldAmount(ripple::sfBalance, ripple::STAmount(getIssue("JPY", kISSUER), min64, 80));
+    overflowState.setFieldAmount(
+        xrpl::sfBalance, xrpl::STAmount(getIssue("JPY", kIssuer), min64, 80)
+    );
     return std::vector<NormalTestBundle>{
         NormalTestBundle{
             .testName = "AllBranches",
             .mockedDir = createOwnerDirLedgerObject(
-                {ripple::uint256{kINDEX2},
-                 ripple::uint256{kINDEX2},
-                 ripple::uint256{kINDEX2},
-                 ripple::uint256{kINDEX2},
-                 ripple::uint256{kINDEX2},
-                 ripple::uint256{kINDEX2}},
-                kINDEX1
+                {
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                },
+                kIndex1
             ),
             .mockedObjects =
                 std::vector{
                     // hotwallet
-                    createRippleStateLedgerObject("USD", kISSUER, -10, kACCOUNT, 100, kACCOUNT2, 200, kTXN_ID, 123),
+                    createRippleStateLedgerObject(
+                        "USD", kIssuer, -10, kAccount, 100, kAccount2, 200, kTxnId, 123
+                    ),
                     // hotwallet
-                    createRippleStateLedgerObject("CNY", kISSUER, -20, kACCOUNT, 100, kACCOUNT2, 200, kTXN_ID, 123),
+                    createRippleStateLedgerObject(
+                        "CNY", kIssuer, -20, kAccount, 100, kAccount2, 200, kTxnId, 123
+                    ),
                     // positive balance -> asset
-                    createRippleStateLedgerObject("EUR", kISSUER, 30, kACCOUNT, 100, kACCOUNT3, 200, kTXN_ID, 123),
+                    createRippleStateLedgerObject(
+                        "EUR", kIssuer, 30, kAccount, 100, kAccount3, 200, kTxnId, 123
+                    ),
                     // positive balance -> asset
-                    createRippleStateLedgerObject("JPY", kISSUER, 40, kACCOUNT, 100, kACCOUNT3, 200, kTXN_ID, 123),
+                    createRippleStateLedgerObject(
+                        "JPY", kIssuer, 40, kAccount, 100, kAccount3, 200, kTxnId, 123
+                    ),
                     // obligation
-                    createRippleStateLedgerObject("JPY", kISSUER, -50, kACCOUNT, 10, kACCOUNT3, 20, kTXN_ID, 123),
-                    frozenState
+                    createRippleStateLedgerObject(
+                        "JPY", kIssuer, -50, kAccount, 10, kAccount3, 20, kTxnId, 123
+                    ),
+                    frozenState,
 
                 },
             .expectedJson = fmt::format(
@@ -501,19 +519,22 @@ generateNormalPathTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652"
                 }})JSON",
-                kACCOUNT2,
-                kACCOUNT3,
-                kACCOUNT3,
-                kACCOUNT
+                kAccount2,
+                kAccount3,
+                kAccount3,
+                kAccount
             ),
-            .hotwallet = fmt::format(R"("hotwallet": "{}")", kACCOUNT2)
+            .hotwallet = fmt::format(R"("hotwallet": "{}")", kAccount2),
         },
         NormalTestBundle{
             .testName = "NoHotwallet",
-            .mockedDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}}, kINDEX1),
-            .mockedObjects = std::vector{createRippleStateLedgerObject(
-                "JPY", kISSUER, -50, kACCOUNT, 10, kACCOUNT3, 20, kTXN_ID, 123
-            )},
+            .mockedDir = createOwnerDirLedgerObject({xrpl::uint256{kIndex2}}, kIndex1),
+            .mockedObjects =
+                std::vector{
+                    createRippleStateLedgerObject(
+                        "JPY", kIssuer, -50, kAccount, 10, kAccount3, 20, kTxnId, 123
+                    ),
+                },
             .expectedJson = fmt::format(
                 R"JSON({{
                     "obligations": {{
@@ -523,13 +544,15 @@ generateNormalPathTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
-            .hotwallet = R"("ledger_index" : "validated")"
+            .hotwallet = R"("ledger_index" : "validated")",
         },
         NormalTestBundle{
             .testName = "ObligationOverflow",
-            .mockedDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}}, kINDEX1),
+            .mockedDir = createOwnerDirLedgerObject(
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
+            ),
             .mockedObjects = std::vector{overflowState, overflowState},
             .expectedJson = fmt::format(
                 R"JSON({{
@@ -540,25 +563,37 @@ generateNormalPathTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652"
                 }})JSON",
-                kACCOUNT
+                kAccount
             ),
-            .hotwallet = R"("ledger_index" : "validated")"
+            .hotwallet = R"("ledger_index" : "validated")",
         },
         NormalTestBundle{
             .testName = "HighID",
             .mockedDir = createOwnerDirLedgerObject(
-                {ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}
+                {
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
+                    xrpl::uint256{kIndex2},
                 },
-                kINDEX1
+                kIndex1
             ),
             .mockedObjects =
                 std::vector{
                     // hotwallet
-                    createRippleStateLedgerObject("USD", kISSUER, 10, kACCOUNT2, 100, kACCOUNT, 200, kTXN_ID, 123),
+                    createRippleStateLedgerObject(
+                        "USD", kIssuer, 10, kAccount2, 100, kAccount, 200, kTxnId, 123
+                    ),
                     // hotwallet
-                    createRippleStateLedgerObject("CNY", kISSUER, 20, kACCOUNT2, 100, kACCOUNT, 200, kTXN_ID, 123),
-                    createRippleStateLedgerObject("EUR", kISSUER, 30, kACCOUNT3, 100, kACCOUNT, 200, kTXN_ID, 123),
-                    createRippleStateLedgerObject("JPY", kISSUER, -50, kACCOUNT3, 10, kACCOUNT, 20, kTXN_ID, 123)
+                    createRippleStateLedgerObject(
+                        "CNY", kIssuer, 20, kAccount2, 100, kAccount, 200, kTxnId, 123
+                    ),
+                    createRippleStateLedgerObject(
+                        "EUR", kIssuer, 30, kAccount3, 100, kAccount, 200, kTxnId, 123
+                    ),
+                    createRippleStateLedgerObject(
+                        "JPY", kIssuer, -50, kAccount3, 10, kAccount, 20, kTxnId, 123
+                    ),
                 },
             .expectedJson = fmt::format(
                 R"JSON({{
@@ -589,22 +624,28 @@ generateNormalPathTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652"
                 }})JSON",
-                kACCOUNT2,
-                kACCOUNT3,
-                kACCOUNT
+                kAccount2,
+                kAccount3,
+                kAccount
             ),
-            .hotwallet = fmt::format(R"("hotwallet": "{}")", kACCOUNT2)
+            .hotwallet = fmt::format(R"("hotwallet": "{}")", kAccount2),
         },
         NormalTestBundle{
             .testName = "HotWalletArray",
             .mockedDir = createOwnerDirLedgerObject(
-                {ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}}, kINDEX1
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
             ),
             .mockedObjects =
                 std::vector{
-                    createRippleStateLedgerObject("USD", kISSUER, -10, kACCOUNT, 100, kACCOUNT2, 200, kTXN_ID, 123),
-                    createRippleStateLedgerObject("CNY", kISSUER, -20, kACCOUNT, 100, kACCOUNT2, 200, kTXN_ID, 123),
-                    createRippleStateLedgerObject("EUR", kISSUER, -30, kACCOUNT, 100, kACCOUNT3, 200, kTXN_ID, 123)
+                    createRippleStateLedgerObject(
+                        "USD", kIssuer, -10, kAccount, 100, kAccount2, 200, kTxnId, 123
+                    ),
+                    createRippleStateLedgerObject(
+                        "CNY", kIssuer, -20, kAccount, 100, kAccount2, 200, kTxnId, 123
+                    ),
+                    createRippleStateLedgerObject(
+                        "EUR", kIssuer, -30, kAccount, 100, kAccount3, 200, kTxnId, 123
+                    ),
 
                 },
             .expectedJson = fmt::format(
@@ -631,11 +672,11 @@ generateNormalPathTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652"
                 }})JSON",
-                kACCOUNT3,
-                kACCOUNT2,
-                kACCOUNT
+                kAccount3,
+                kAccount2,
+                kAccount
             ),
-            .hotwallet = fmt::format(R"("hotwallet": ["{}", "{}"])", kACCOUNT2, kACCOUNT3)
+            .hotwallet = fmt::format(R"("hotwallet": ["{}", "{}"])", kAccount2, kAccount3),
         },
     };
 }
@@ -644,30 +685,32 @@ INSTANTIATE_TEST_SUITE_P(
     RPCGatewayBalancesHandler,
     NormalPathTest,
     testing::ValuesIn(generateNormalPathTestBundles()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct EscrowTestBundle {
     std::string testName;
-    ripple::STObject mockedDir;
-    std::vector<ripple::STObject> mockedObjects;
+    xrpl::STObject mockedDir;
+    std::vector<xrpl::STObject> mockedObjects;
     std::string expectedJson;
 };
 
-struct EscrowTest : public RPCGatewayBalancesHandlerTest, public WithParamInterface<EscrowTestBundle> {};
+struct EscrowTest : public RPCGatewayBalancesHandlerTest,
+                    public WithParamInterface<EscrowTestBundle> {};
 
 TEST_P(EscrowTest, CheckEscrowOutput)
 {
     auto const& bundle = GetParam();
     auto const seq = 300;
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, seq);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, seq);
     EXPECT_CALL(*backend_, fetchLedgerBySequence(seq, _)).WillOnce(Return(ledgerHeader));
 
-    auto const accountKk = ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key;
-    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _)).WillOnce(Return(Blob{'f', 'a', 'k', 'e'}));
+    auto const accountKk = xrpl::keylet::account(getAccountIdWithString(kAccount)).key;
+    EXPECT_CALL(*backend_, doFetchLedgerObject(accountKk, seq, _))
+        .WillOnce(Return(Blob{'f', 'a', 'k', 'e'}));
 
-    auto const ownerDirKk = ripple::keylet::ownerDir(getAccountIdWithString(kACCOUNT)).key;
+    auto const ownerDirKk = xrpl::keylet::ownerDir(getAccountIdWithString(kAccount)).key;
     EXPECT_CALL(*backend_, doFetchLedgerObject(ownerDirKk, seq, _))
         .WillOnce(Return(bundle.mockedDir.getSerializer().peekData()));
 
@@ -680,16 +723,18 @@ TEST_P(EscrowTest, CheckEscrowOutput)
     auto const handler = AnyHandler{GatewayBalancesHandler{backend_}};
     runSpawn([&](auto yield) {
         auto const output = handler.process(
-            json::parse(fmt::format(
-                R"JSON({{
-                    "account": "{}"
-                }})JSON",
-                kACCOUNT
-            )),
+            boost::json::parse(
+                fmt::format(
+                    R"JSON({{
+                        "account": "{}"
+                    }})JSON",
+                    kAccount
+                )
+            ),
             Context{yield}
         );
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result.value(), json::parse(bundle.expectedJson));
+        EXPECT_EQ(output.result.value(), boost::json::parse(bundle.expectedJson));
     });
 }
 
@@ -697,21 +742,36 @@ static auto
 generateEscrowTestBundles()
 {
     // Escrow with 100 XRP
-    auto escrow1 = createEscrowLedgerObject(kACCOUNT, kACCOUNT2);
-    escrow1.setFieldAmount(ripple::sfAmount, ripple::STAmount(100, false));
+    auto escrow1 = createEscrowLedgerObject(kAccount, kAccount2);
+    escrow1.setFieldAmount(xrpl::sfAmount, xrpl::STAmount(100, false));
 
     // Escrow with 200 XRP
-    auto escrow2 = createEscrowLedgerObject(kACCOUNT, kACCOUNT3);
-    escrow2.setFieldAmount(ripple::sfAmount, ripple::STAmount(200, false));
+    auto escrow2 = createEscrowLedgerObject(kAccount, kAccount3);
+    escrow2.setFieldAmount(xrpl::sfAmount, xrpl::STAmount(200, false));
 
     // Escrow with a non-XRP currency
-    auto escrow3 = createEscrowLedgerObject(kACCOUNT, kACCOUNT2);
-    escrow3.setFieldAmount(ripple::sfAmount, ripple::STAmount(getIssue("USD", kISSUER), 50));
+    auto escrow3 = createEscrowLedgerObject(kAccount, kAccount2);
+    escrow3.setFieldAmount(xrpl::sfAmount, xrpl::STAmount(getIssue("USD", kIssuer), 50));
+
+    // Escrow with an MPT, which is not included in gateway balances
+    auto escrowMpt = createEscrowLedgerObject(kAccount, kAccount2);
+    escrowMpt.setFieldAmount(
+        xrpl::sfAmount,
+        xrpl::STAmount(
+            xrpl::MPTAmount{100},
+            xrpl::MPTIssue{xrpl::makeMptID(1, getAccountIdWithString(kIssuer))}
+        )
+    );
+
+    // Obligation of 10 USD to kAccount2
+    auto const obligation = createRippleStateLedgerObject(
+        "USD", kIssuer, -10, kAccount, 100, kAccount2, 200, kTxnId, 123
+    );
 
     return std::vector<EscrowTestBundle>{
         EscrowTestBundle{
             .testName = "SingleEscrowXRP",
-            .mockedDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}}, kINDEX1),
+            .mockedDir = createOwnerDirLedgerObject({xrpl::uint256{kIndex2}}, kIndex1),
             .mockedObjects = std::vector{escrow1},
             .expectedJson = fmt::format(
                 R"JSON({{
@@ -720,13 +780,15 @@ generateEscrowTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "{}"
                 }})JSON",
-                kACCOUNT,
-                kLEDGER_HASH
-            )
+                kAccount,
+                kLedgerHash
+            ),
         },
         EscrowTestBundle{
             .testName = "MultipleEscrowXRP",
-            .mockedDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}}, kINDEX1),
+            .mockedDir = createOwnerDirLedgerObject(
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
+            ),
             .mockedObjects = std::vector{escrow1, escrow2},
             .expectedJson = fmt::format(
                 R"JSON({{
@@ -735,13 +797,13 @@ generateEscrowTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "{}"
                 }})JSON",
-                kACCOUNT,
-                kLEDGER_HASH
-            )
+                kAccount,
+                kLedgerHash
+            ),
         },
         EscrowTestBundle{
             .testName = "EscrowNonXRP",
-            .mockedDir = createOwnerDirLedgerObject({ripple::uint256{kINDEX2}}, kINDEX1),
+            .mockedDir = createOwnerDirLedgerObject({xrpl::uint256{kIndex2}}, kIndex1),
             .mockedObjects = std::vector{escrow3},
             .expectedJson = fmt::format(
                 R"JSON({{
@@ -750,14 +812,14 @@ generateEscrowTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "{}"
                 }})JSON",
-                kACCOUNT,
-                kLEDGER_HASH
-            )
+                kAccount,
+                kLedgerHash
+            ),
         },
         EscrowTestBundle{
             .testName = "EscrowMixedCurrencies",
             .mockedDir = createOwnerDirLedgerObject(
-                {ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}, ripple::uint256{kINDEX2}}, kINDEX1
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
             ),
             .mockedObjects = std::vector{escrow1, escrow2, escrow3},
             .expectedJson = fmt::format(
@@ -767,10 +829,44 @@ generateEscrowTestBundles()
                     "ledger_index": 300,
                     "ledger_hash": "{}"
                 }})JSON",
-                kACCOUNT,
-                kLEDGER_HASH
-            )
-        }
+                kAccount,
+                kLedgerHash
+            ),
+        },
+        EscrowTestBundle{
+            .testName = "EscrowMPTSkipped",
+            .mockedDir = createOwnerDirLedgerObject(
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
+            ),
+            .mockedObjects = std::vector{escrowMpt, obligation},
+            .expectedJson = fmt::format(
+                R"JSON({{
+                    "obligations": {{"USD": "10"}},
+                    "account": "{}",
+                    "ledger_index": 300,
+                    "ledger_hash": "{}"
+                }})JSON",
+                kAccount,
+                kLedgerHash
+            ),
+        },
+        EscrowTestBundle{
+            .testName = "EscrowMixedCurrenciesWithMPT",
+            .mockedDir = createOwnerDirLedgerObject(
+                {xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}, xrpl::uint256{kIndex2}}, kIndex1
+            ),
+            .mockedObjects = std::vector{escrow1, escrowMpt, escrow3},
+            .expectedJson = fmt::format(
+                R"JSON({{
+                    "locked": {{"XRP": "100", "USD": "50"}},
+                    "account": "{}",
+                    "ledger_index": 300,
+                    "ledger_hash": "{}"
+                }})JSON",
+                kAccount,
+                kLedgerHash
+            ),
+        },
     };
 }
 
@@ -778,5 +874,5 @@ INSTANTIATE_TEST_SUITE_P(
     RPCGatewayBalancesHandler,
     EscrowTest,
     testing::ValuesIn(generateEscrowTestBundles()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );

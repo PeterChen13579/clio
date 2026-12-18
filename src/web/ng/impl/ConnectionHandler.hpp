@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/StopHelper.hpp"
@@ -26,6 +7,7 @@
 #include "util/prometheus/Gauge.hpp"
 #include "util/prometheus/Label.hpp"
 #include "util/prometheus/Prometheus.hpp"
+#include "web/ProxyIpResolver.hpp"
 #include "web/SubscriptionContextInterface.hpp"
 #include "web/ng/Connection.hpp"
 #include "web/ng/Error.hpp"
@@ -52,7 +34,9 @@ namespace web::ng::impl {
 class ConnectionHandler {
 public:
     using OnDisconnectHook = std::function<void(Connection const&)>;
-    using TargetToHandlerMap = std::unordered_map<std::string, MessageHandler, util::StringHash, std::equal_to<>>;
+    using OnIpChangeHook = std::function<void(std::string const&, std::string const&)>;
+    using TargetToHandlerMap =
+        std::unordered_map<std::string, MessageHandler, util::StringHash, std::equal_to<>>;
 
 private:
     util::Logger log_{"WebServer"};
@@ -62,9 +46,11 @@ private:
     std::optional<size_t> maxParallelRequests_;
 
     std::reference_wrapper<util::TagDecoratorFactory> tagFactory_;
-    std::optional<size_t> maxSubscriptionSendQueueSize_;
+
+    ProxyIpResolver proxyIpResolver_;
 
     OnDisconnectHook onDisconnectHook_;
+    OnIpChangeHook onIpChangeHook_;
 
     TargetToHandlerMap getHandlers_;
     TargetToHandlerMap postHandlers_;
@@ -74,7 +60,10 @@ private:
     std::unique_ptr<std::atomic_bool> stopping_ = std::make_unique<std::atomic_bool>(false);
 
     std::reference_wrapper<util::prometheus::GaugeInt> connectionsCounter_ =
-        PrometheusService::gaugeInt("connections_total_number", util::prometheus::Labels{{{"status", "connected"}}});
+        PrometheusService::gaugeInt(
+            "connections_total_number",
+            util::prometheus::Labels{{{"status", "connected"}}}
+        );
 
     util::StopHelper stopHelper_;
 
@@ -83,13 +72,14 @@ public:
         ProcessingPolicy processingPolicy,
         std::optional<size_t> maxParallelRequests,
         util::TagDecoratorFactory& tagFactory,
-        std::optional<size_t> maxSubscriptionSendQueueSize,
-        OnDisconnectHook onDisconnectHook
+        ProxyIpResolver proxyIpResolver,
+        OnDisconnectHook onDisconnectHook,
+        OnIpChangeHook onIpChangeHook
     );
 
     ConnectionHandler(ConnectionHandler&&) = delete;
 
-    static constexpr std::chrono::milliseconds kCLOSE_CONNECTION_TIMEOUT{500};
+    static constexpr std::chrono::milliseconds kCloseConnectionTimeout{500};
 
     void
     onGet(std::string const& target, MessageHandler handler);
@@ -109,7 +99,7 @@ public:
     void
     stop(boost::asio::yield_context yield);
 
-    bool
+    [[nodiscard]] bool
     isStopping() const;
 
 private:
@@ -120,13 +110,14 @@ private:
      * @param connection The connection that caused the error.
      * @return True if the connection should be gracefully closed, false otherwise.
      */
-    bool
+    [[nodiscard]] bool
     handleError(Error const& error, Connection const& connection) const;
 
     /**
      * @brief The request-response loop.
      *
      * @param connection The connection to handle.
+     * @param subscriptionContext The context for subscriptions on this connection.
      * @param yield The yield context.
      * @return True if the connection should be gracefully closed, false otherwise.
      */
@@ -159,6 +150,9 @@ private:
         Request const& request,
         boost::asio::yield_context yield
     );
+
+    void
+    resolveClientIp(Connection& connection, Request const& request) const;
 };
 
 }  // namespace web::ng::impl

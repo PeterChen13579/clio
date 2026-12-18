@@ -1,112 +1,85 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
-#include "rpc/Errors.hpp"
-#include "rpc/JS.hpp"
-#include "rpc/common/Checkers.hpp"
-#include "rpc/common/MetaProcessors.hpp"
-#include "rpc/common/Modifiers.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
 
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
+#include <rpcspec/handlers/account_lines/Types.hpp>
 #include <xrpl/protocol/AccountID.h>
-#include <xrpl/protocol/ErrorCodes.h>
 #include <xrpl/protocol/STLedgerEntry.h>
-#include <xrpl/protocol/jss.h>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rpc {
 
 /**
- * @brief The account_lines method returns information about an account's trust lines, which contain balances in all
- * non-XRP currencies and assets.
+ * @brief The account_lines method returns information about an account's trust lines, which contain
+ * balances in all non-XRP currencies and assets.
  *
  * For more details see: https://xrpl.org/account_lines.html
  */
-class AccountLinesHandler {
+class AccountLinesHandler : public rpc::HandlerFor<rpc::spec::handlers::account_lines::Input> {
     // dependencies
     std::shared_ptr<BackendInterface> const sharedPtrBackend_;
 
 public:
-    static constexpr auto kLIMIT_MIN = 10;
-    static constexpr auto kLIMIT_MAX = 400;
-    static constexpr auto kLIMIT_DEFAULT = 200;
+    /**
+     * @brief Minimum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMin = rpc::spec::handlers::account_lines::kLimitMin;
+    /**
+     * @brief Maximum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMax = rpc::spec::handlers::account_lines::kLimitMax;
+    /**
+     * @brief Value of `limit` used when the request does not specify one
+     */
+    static constexpr auto kLimitDefault = rpc::spec::handlers::account_lines::kLimitDefault;
 
     /**
      * @brief A struct to hold data for one line response
      */
     struct LineResponse {
-        std::string account;
-        std::string balance;
-        std::string currency;
-        std::string limit;
-        std::string limitPeer;
-        uint32_t qualityIn{};
-        uint32_t qualityOut{};
-        std::optional<bool> noRipple;
-        std::optional<bool> noRipplePeer;
-        std::optional<bool> authorized;
-        std::optional<bool> peerAuthorized;
-        std::optional<bool> freeze;
-        std::optional<bool> freezePeer;
-        std::optional<bool> deepFreeze;
-        std::optional<bool> deepFreezePeer;
+        std::string account;           ///< The counterparty account of the trust line
+        std::string balance;           ///< Balance from the perspective of the requested account
+        std::string currency;          ///< Currency code of the trust line
+        std::string limit;             ///< Limit the requested account set on the line
+        std::string limitPeer;         ///< Limit the counterparty set on the line
+        uint32_t qualityIn{};          ///< Rate at which incoming balances are valued
+        uint32_t qualityOut{};         ///< Rate at which outgoing balances are valued
+        std::optional<bool> noRipple;  ///< Whether this account set No Ripple on the line
+        std::optional<bool> noRipplePeer;    ///< Whether the peer set No Ripple on the line
+        std::optional<bool> authorized;      ///< Whether this account authorized the line
+        std::optional<bool> peerAuthorized;  ///< Whether the peer authorized the line
+        std::optional<bool> freeze;          ///< Whether this account froze the line
+        std::optional<bool> freezePeer;      ///< Whether the peer froze the line
+        std::optional<bool> deepFreeze;      ///< Whether this account deep-froze the line
+        std::optional<bool> deepFreezePeer;  ///< Whether the peer deep-froze the line
     };
 
     /**
      * @brief A struct to hold the output data of the command
      */
     struct Output {
-        std::string account;
-        std::vector<LineResponse> lines;
-        std::string ledgerHash;
-        uint32_t ledgerIndex{};
-        bool validated = true;  // should be sent via framework
-        std::optional<std::string> marker;
-        uint32_t limit{};
+        std::string account;              ///< The account whose trust lines are returned
+        std::vector<LineResponse> lines;  ///< Trust lines of the account
+        std::string ledgerHash;           ///< Hash of the ledger used for the request
+        uint32_t ledgerIndex{};           ///< Sequence of the ledger used for the request
+        bool validated = true;  ///< Whether the ledger is validated; should be sent via framework
+        std::optional<std::string> marker;  ///< Pagination marker to resume from, if more results
+        uint32_t limit{};                   ///< Maximum number of trust lines requested
     };
 
     /**
-     * @brief A struct to hold the input data for the command
+     * @brief The result type of the command: the Output on success or an error Status
      */
-    struct Input {
-        std::string account;
-        std::optional<std::string> ledgerHash;
-        std::optional<uint32_t> ledgerIndex;
-        std::optional<std::string> peer;
-        bool ignoreDefault = false;  // TODO: document
-                                     // https://github.com/XRPLF/xrpl-dev-portal/issues/1839
-        uint32_t limit = kLIMIT_DEFAULT;
-        std::optional<std::string> marker;
-    };
-
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -114,42 +87,9 @@ public:
      *
      * @param sharedPtrBackend The backend to use
      */
-    AccountLinesHandler(std::shared_ptr<BackendInterface> const& sharedPtrBackend) : sharedPtrBackend_(sharedPtrBackend)
+    AccountLinesHandler(std::shared_ptr<BackendInterface> sharedPtrBackend)
+        : sharedPtrBackend_(std::move(sharedPtrBackend))
     {
-    }
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        static auto const kRPC_SPEC = RpcSpec{
-            {JS(account),
-             validation::Required{},
-             meta::WithCustomError{
-                 validation::CustomValidators::accountValidator, Status(RippledError::rpcACT_MALFORMED)
-             }},
-            {JS(peer),
-             meta::WithCustomError{
-                 validation::CustomValidators::accountValidator, Status(RippledError::rpcACT_MALFORMED)
-             }},
-            {JS(ignore_default), validation::Type<bool>{}},
-            {JS(ledger_hash), validation::CustomValidators::uint256HexStringValidator},
-            {JS(limit),
-             validation::Type<uint32_t>{},
-             validation::Min(1u),
-             modifiers::Clamp<int32_t>{kLIMIT_MIN, kLIMIT_MAX}},
-            {JS(ledger_index), validation::CustomValidators::ledgerIndexValidator},
-            {JS(marker), validation::CustomValidators::accountMarkerValidator},
-            {JS(ledger), check::Deprecated{}},
-            {"peer_index", check::Deprecated{}},
-        };
-
-        return kRPC_SPEC;
     }
 
     /**
@@ -159,16 +99,16 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     static void
     addLine(
         std::vector<LineResponse>& lines,
-        ripple::SLE const& lineSle,
-        ripple::AccountID const& account,
-        std::optional<ripple::AccountID> const& peerAccount
+        xrpl::SLE const& lineSle,
+        xrpl::AccountID const& account,
+        std::optional<xrpl::AccountID> const& peerAccount
     );
 
 private:
@@ -180,15 +120,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert a JSON object to Input type
-     *
-     * @param jv The JSON object to convert
-     * @return Input parsed from the JSON object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 
     /**
      * @brief Convert the LineResponse to a JSON object

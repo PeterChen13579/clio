@@ -1,29 +1,15 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 /** @file */
 #pragma once
 
 #include "data/DBHelpers.hpp"
 
-#include <ripple/protocol/STTx.h>
-#include <ripple/protocol/TxMeta.h>
+#include <xrpl/basics/base_uint.h>
+#include <xrpl/protocol/STTx.h>
+#include <xrpl/protocol/TxMeta.h>
+
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace etl {
 
@@ -31,11 +17,12 @@ namespace etl {
  * @brief Pull MPT data from TX via ETLService.
  *
  * @param txMeta Transaction metadata
- * @param sttx The transaction
- * @return The MPTIssuanceID and holder pair as a optional
+ * @param sttx The transaction (unused in current implementation)
+ * @return The MPTIssuanceID and holder pairs created by the transaction; empty if the transaction
+ * failed or created no MPToken.
  */
-std::optional<MPTHolderData>
-getMPTHolderFromTx(ripple::TxMeta const& txMeta, ripple::STTx const& sttx);
+std::vector<MPTHolderData>
+getMPTHolderFromTx(xrpl::TxMeta const& txMeta, xrpl::STTx const& sttx);
 
 /**
  * @brief Pull MPT data from ledger object via loadInitialLedger.
@@ -46,5 +33,23 @@ getMPTHolderFromTx(ripple::TxMeta const& txMeta, ripple::STTx const& sttx);
  */
 std::optional<MPTHolderData>
 getMPTHolderFromObj(std::string const& key, std::string const& blob);
+
+/**
+ * @brief Pull MPT issuance transaction index data from a transaction.
+ *
+ * @note This scans the transaction's metadata for affected MPTokenIssuance/MPToken ledger objects
+ * and transaction fields for attached MPTokenIssuanceID/MPT issue references. It produces one
+ * record per distinct issuance, each carrying the full set of affected accounts. Transaction fields
+ * are scanned so failed transactions that carry an issuance reference are indexed even when
+ * metadata has no affected MPT objects. Combines util::getMPTokenIssuanceIDsFromTx and
+ * makeMPTokenIssuanceTransactionsData; the historical backfill migrator calls those two directly.
+ *
+ * @param txMeta Transaction metadata.
+ * @param sttx The transaction.
+ * @return One record per distinct MPT issuance referenced by metadata or transaction fields; empty
+ * if no MPT issuance reference is found.
+ */
+std::vector<MPTokenIssuanceTransactionsData>
+getMPTokenIssuanceTxsFromTx(xrpl::TxMeta const& txMeta, xrpl::STTx const& sttx);
 
 }  // namespace etl

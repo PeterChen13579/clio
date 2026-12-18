@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/AmendmentCenterInterface.hpp"
@@ -33,12 +14,13 @@
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/strand.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <xrpl/protocol/AccountID.h>
 #include <xrpl/protocol/Book.h>
 #include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/MPTIssue.h>  // IWYU pragma: keep (std::hash<xrpl::MPTID>)
+#include <xrpl/protocol/UintTypes.h>
 
-#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -49,7 +31,10 @@ namespace feed::impl {
 
 class TransactionFeed {
     // Hold two versions of transaction messages
-    using AllVersionTransactionsType = std::array<std::shared_ptr<std::string>, 2>;
+    struct AllVersionsMsgsType {
+        std::string v1;
+        std::string v2;
+    };
 
     struct TransactionSlot {
         std::reference_wrapper<TransactionFeed> feed;
@@ -61,7 +46,7 @@ class TransactionFeed {
         }
 
         void
-        operator()(AllVersionTransactionsType const& allVersionMsgs) const;
+        operator()(std::shared_ptr<AllVersionsMsgsType> const& allVersionMsgs) const;
     };
 
     util::Logger logger_{"Subscriptions"};
@@ -70,17 +55,23 @@ class TransactionFeed {
     std::reference_wrapper<util::prometheus::GaugeInt> subAllCount_;
     std::reference_wrapper<util::prometheus::GaugeInt> subAccountCount_;
     std::reference_wrapper<util::prometheus::GaugeInt> subBookCount_;
+    std::reference_wrapper<util::prometheus::GaugeInt> subMPTIssuanceCount_;
 
-    TrackableSignalMap<ripple::AccountID, Subscriber, AllVersionTransactionsType const&> accountSignal_;
-    TrackableSignalMap<ripple::Book, Subscriber, AllVersionTransactionsType const&> bookSignal_;
-    TrackableSignal<Subscriber, AllVersionTransactionsType const&> signal_;
+    TrackableSignalMap<xrpl::AccountID, Subscriber, std::shared_ptr<AllVersionsMsgsType> const&>
+        accountSignal_;
+    TrackableSignalMap<xrpl::Book, Subscriber, std::shared_ptr<AllVersionsMsgsType> const&>
+        bookSignal_;
+    TrackableSignalMap<xrpl::MPTID, Subscriber, std::shared_ptr<AllVersionsMsgsType> const&>
+        mptIssuanceSignal_;
+    TrackableSignal<Subscriber, std::shared_ptr<AllVersionsMsgsType> const&> signal_;
 
     // Signals for proposed tx subscribers
-    TrackableSignalMap<ripple::AccountID, Subscriber, AllVersionTransactionsType const&> accountProposedSignal_;
-    TrackableSignal<Subscriber, AllVersionTransactionsType const&> txProposedSignal_;
+    TrackableSignalMap<xrpl::AccountID, Subscriber, std::shared_ptr<AllVersionsMsgsType> const&>
+        accountProposedSignal_;
+    TrackableSignal<Subscriber, std::shared_ptr<AllVersionsMsgsType> const&> txProposedSignal_;
 
-    std::unordered_set<SubscriberPtr>
-        notified_;  // Used by slots to prevent double notifications if tx contains multiple subscribed accounts
+    std::unordered_set<SubscriberPtr> notified_;  // Used by slots to prevent double notifications
+                                                  // if tx contains multiple subscribed accounts
 
 public:
     /**
@@ -92,6 +83,7 @@ public:
         , subAllCount_(getSubscriptionsGaugeInt("tx"))
         , subAccountCount_(getSubscriptionsGaugeInt("account"))
         , subBookCount_(getSubscriptionsGaugeInt("book"))
+        , subMPTIssuanceCount_(getSubscriptionsGaugeInt("mpt_issuance"))
     {
     }
 
@@ -108,20 +100,31 @@ public:
     sub(SubscriberSharedPtr const& subscriber);
 
     /**
-     * @brief Subscribe to the transaction feed, only receive the feed when particular account is affected.
+     * @brief Subscribe to the transaction feed, only receive the feed when particular account is
+     * affected.
      * @param subscriber
      * @param account The account to watch.
      */
     void
-    sub(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber);
+    sub(xrpl::AccountID const& account, SubscriberSharedPtr const& subscriber);
 
     /**
-     * @brief Subscribe to the transaction feed, only receive the feed when particular order book is affected.
+     * @brief Subscribe to the transaction feed, only receive the feed when particular order book is
+     * affected.
      * @param subscriber
      * @param book The order book to watch.
      */
     void
-    sub(ripple::Book const& book, SubscriberSharedPtr const& subscriber);
+    sub(xrpl::Book const& book, SubscriberSharedPtr const& subscriber);
+
+    /**
+     * @brief Subscribe to the transaction feed, only receive the feed when particular MPT issuance
+     * is affected.
+     * @param subscriber
+     * @param mptIssuanceID The MPT issuance to watch.
+     */
+    void
+    sub(xrpl::MPTID const& mptIssuanceID, SubscriberSharedPtr const& subscriber);
 
     /**
      * @brief Subscribe to the transaction feed for proposed transaction stream.
@@ -131,13 +134,13 @@ public:
     subProposed(SubscriberSharedPtr const& subscriber);
 
     /**
-     * @brief Subscribe to the transaction feed for proposed account, only receive the feed when particular account is
-     * affected.
+     * @brief Subscribe to the transaction feed for proposed account, only receive the feed when
+     * particular account is affected.
      * @param subscriber
      * @param account The account to watch.
      */
     void
-    subProposed(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber);
+    subProposed(xrpl::AccountID const& account, SubscriberSharedPtr const& subscriber);
 
     /**
      * @brief Unsubscribe to the transaction feed.
@@ -152,7 +155,7 @@ public:
      * @param account The account to unsubscribe.
      */
     void
-    unsub(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber);
+    unsub(xrpl::AccountID const& account, SubscriberSharedPtr const& subscriber);
 
     /**
      * @brief Unsubscribe to the transaction feed for proposed transaction stream.
@@ -167,7 +170,7 @@ public:
      * @param account The account to unsubscribe.
      */
     void
-    unsubProposed(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber);
+    unsubProposed(xrpl::AccountID const& account, SubscriberSharedPtr const& subscriber);
 
     /**
      * @brief Unsubscribe to the transaction feed for particular order book.
@@ -175,18 +178,27 @@ public:
      * @param book The book to unsubscribe.
      */
     void
-    unsub(ripple::Book const& book, SubscriberSharedPtr const& subscriber);
+    unsub(xrpl::Book const& book, SubscriberSharedPtr const& subscriber);
+
+    /**
+     * @brief Unsubscribe to the transaction feed for particular MPT issuance.
+     * @param subscriber
+     * @param mptIssuanceID The MPT issuance to unsubscribe.
+     */
+    void
+    unsub(xrpl::MPTID const& mptIssuanceID, SubscriberSharedPtr const& subscriber);
 
     /**
      * @brief Publishes the transaction feed.
      * @param txMeta The transaction and metadata.
      * @param lgrInfo The ledger header.
      * @param backend The backend.
+     * @param amendmentCenter The amendment center.
      * @param networkID The network ID.
      */
     void
     pub(data::TransactionAndMetadata const& txMeta,
-        ripple::LedgerHeader const& lgrInfo,
+        xrpl::LedgerHeader const& lgrInfo,
         std::shared_ptr<data::BackendInterface const> const& backend,
         std::shared_ptr<data::AmendmentCenterInterface const> const& amendmentCenter,
         uint32_t networkID);
@@ -209,20 +221,29 @@ public:
     std::uint64_t
     bookSubCount() const;
 
+    /**
+     * @brief Get the number of MPT issuances subscribers.
+     */
+    std::uint64_t
+    mptIssuanceSubCount() const;
+
 private:
     void
     unsubInternal(SubscriberPtr subscriber);
 
     void
-    unsubInternal(ripple::AccountID const& account, SubscriberPtr subscriber);
+    unsubInternal(xrpl::AccountID const& account, SubscriberPtr subscriber);
 
     void
     unsubProposedInternal(SubscriberPtr subscriber);
 
     void
-    unsubProposedInternal(ripple::AccountID const& account, SubscriberPtr subscriber);
+    unsubProposedInternal(xrpl::AccountID const& account, SubscriberPtr subscriber);
 
     void
-    unsubInternal(ripple::Book const& book, SubscriberPtr subscriber);
+    unsubInternal(xrpl::Book const& book, SubscriberPtr subscriber);
+
+    void
+    unsubInternal(xrpl::MPTID const& mptIssuanceID, SubscriberPtr subscriber);
 };
 }  // namespace feed::impl

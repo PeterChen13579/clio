@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2025, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/AsioContextTestFixture.hpp"
 #include "util/Coroutine.hpp"
 #include "util/Profiler.hpp"
@@ -39,7 +20,10 @@ protected:
     testing::StrictMock<testing::MockFunction<void(Coroutine&)>> fnMock_;
 
     static void
-    asyncOperation(Coroutine::cancellable_yield_context_type yield, std::chrono::steady_clock::duration duration)
+    asyncOperation(
+        Coroutine::CancellableYieldContextType yield,
+        std::chrono::steady_clock::duration duration
+    )
     {
         boost::asio::steady_timer timer(yield.get().get_executor(), duration);
         timer.async_wait(yield);
@@ -70,7 +54,9 @@ TEST_F(CoroutineTest, SpawnChildDoesNothingWhenTheCoroutineIsCancelled)
 
 TEST_F(CoroutineTest, ErrorReturnsDefaultWhenNoError)
 {
-    runCoroutine([](Coroutine& coroutine) { EXPECT_EQ(coroutine.error(), boost::system::error_code{}); });
+    runCoroutine([](Coroutine& coroutine) {
+        EXPECT_EQ(coroutine.error(), boost::system::error_code{});
+    });
 }
 
 TEST_F(CoroutineTest, ErrorReturnsDefaultAfterSuccessfulOperation)
@@ -97,7 +83,7 @@ TEST_F(CoroutineTest, CancelAllCancelsChildren)
 {
     runCoroutine([&](Coroutine& coroutine) {
         coroutine.spawnChild([](Coroutine& childCoroutine) {
-            auto const duration = util::timed([&childCoroutine]() {
+            auto const duration = util::timed([&childCoroutine] {
                 asyncOperation(childCoroutine.yieldContext(), std::chrono::seconds{5});
             });
             EXPECT_TRUE(childCoroutine.isCancelled());
@@ -117,8 +103,9 @@ TEST_F(CoroutineTest, CancelAllCancelsParent)
             EXPECT_TRUE(childCoroutine.isCancelled());
         });
 
-        auto const duration =
-            util::timed([&coroutine]() { asyncOperation(coroutine.yieldContext(), std::chrono::seconds{5}); });
+        auto const duration = util::timed([&coroutine] {
+            asyncOperation(coroutine.yieldContext(), std::chrono::seconds{5});
+        });
         EXPECT_TRUE(coroutine.isCancelled());
         EXPECT_LT(duration, 1000);
     });
@@ -135,8 +122,9 @@ TEST_F(CoroutineTest, CancelAllCalledMultipleTimes)
             EXPECT_TRUE(childCoroutine.isCancelled());
         });
 
-        auto const duration =
-            util::timed([&coroutine]() { asyncOperation(coroutine.yieldContext(), std::chrono::seconds{5}); });
+        auto const duration = util::timed([&coroutine] {
+            asyncOperation(coroutine.yieldContext(), std::chrono::seconds{5});
+        });
         EXPECT_TRUE(coroutine.isCancelled());
         EXPECT_LT(duration, 1000);
     });
@@ -147,7 +135,7 @@ TEST_F(CoroutineTest, CancelAllCancelsSiblingsAndParent)
     EXPECT_CALL(fnMock_, Call).Times(2);
     runCoroutine([&](Coroutine& parentCoroutine) {
         parentCoroutine.spawnChild([&](Coroutine& child1Coroutine) {
-            auto duration = util::timed([&child1Coroutine]() {
+            auto const duration = util::timed([&child1Coroutine] {
                 asyncOperation(child1Coroutine.yieldContext(), std::chrono::seconds(5));
             });
             EXPECT_TRUE(child1Coroutine.isCancelled());
@@ -161,7 +149,7 @@ TEST_F(CoroutineTest, CancelAllCancelsSiblingsAndParent)
             fnMock_.Call(child2Coroutine);
         });
 
-        auto parentDuration = util::timed([&parentCoroutine]() {
+        auto const parentDuration = util::timed([&parentCoroutine] {
             asyncOperation(parentCoroutine.yieldContext(), std::chrono::seconds(5));
         });
         EXPECT_TRUE(parentCoroutine.isCancelled());

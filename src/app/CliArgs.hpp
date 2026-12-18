@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "migration/MigrationApplication.hpp"
@@ -25,6 +6,10 @@
 #include <string>
 #include <variant>
 
+/**
+ * @brief This namespace contains the application-level logic: command line parsing, startup and
+ * shutdown.
+ */
 namespace app {
 
 /**
@@ -35,39 +20,48 @@ public:
     /**
      * @brief Default configuration path.
      */
-    static constexpr char kDEFAULT_CONFIG_PATH[] = "/etc/opt/clio/config.json";
+    static constexpr char kDefaultConfigPath[] = "/etc/opt/clio/config.json";
 
     /**
      * @brief An action parsed from the command line.
      */
     class Action {
     public:
-        /** @brief Run action. */
+        /**
+         * @brief Run action.
+         */
         struct Run {
             std::string configPath;  ///< Configuration file path.
             bool useNgWebServer;     ///< Whether to use a ng web server
         };
 
-        /** @brief Exit action. */
+        /**
+         * @brief Exit action.
+         */
         struct Exit {
             int exitCode;  ///< Exit code.
         };
 
-        /** @brief Migration action. */
+        /**
+         * @brief Migration action.
+         */
         struct Migrate {
-            std::string configPath;
-            MigrateSubCmd subCmd;
-        };
-
-        /** @brief Verify Config action. */
-        struct VerifyConfig {
-            std::string configPath;
+            std::string configPath;  ///< Configuration file path.
+            MigrateSubCmd subCmd;    ///< Migration subcommand to execute.
         };
 
         /**
-         * @brief Construct an action from a Run.
+         * @brief Verify Config action.
+         */
+        struct VerifyConfig {
+            std::string configPath;  ///< Path of the configuration file to verify.
+        };
+
+        /**
+         * @brief Construct an action from one of the action types.
          *
-         * @param action Run action.
+         * @tparam ActionType The concrete action type; one of Run, Exit, Migrate or VerifyConfig.
+         * @param action The action to wrap.
          */
         template <typename ActionType>
             requires std::is_same_v<ActionType, Run> or std::is_same_v<ActionType, Exit> or
@@ -79,7 +73,8 @@ public:
         /**
          * @brief Apply a function to the action.
          *
-         * @tparam Processors Action processors types. Must be callable with the action type and return int.
+         * @tparam Processors Action processors types. Must be callable with the action type and
+         * return int.
          * @param processors Action processors.
          * @return Exit code.
          */

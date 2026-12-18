@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-   This file is part of clio: https://github.com/XRPLF/clio
-   Copyright (c) 2024, the clio developers.
-
-   Permission to use, copy, modify, and distribute this software for any
-   purpose with or without fee is hereby granted, provided that the above
-   copyright notice and this permission notice appear in all copies.
-
-   THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-   WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-   MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-   ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-   WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-   ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "rpc/common/APIVersion.hpp"
@@ -24,7 +5,6 @@
 #include "util/config/Types.hpp"
 #include "util/log/Logger.hpp"
 
-#include <fmt/core.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
@@ -46,20 +26,19 @@ class ConfigValue;
 /**
  * @brief specific values that are accepted for logger levels in config.
  */
-static constexpr std::array<char const*, 7> kLOG_LEVELS = {
+static constexpr std::array<std::string_view, 6> kLogLevels = {
     "trace",
     "debug",
     "info",
     "warning",
     "error",
     "fatal",
-    "count",
 };
 
 /**
  * @brief specific values that are accepted for logger tag style in config.
  */
-static constexpr std::array<char const*, 5> kLOG_TAGS = {
+static constexpr std::array<std::string_view, 5> kLogTags = {
     "int",
     "uint",
     "null",
@@ -70,7 +49,7 @@ static constexpr std::array<char const*, 5> kLOG_TAGS = {
 /**
  * @brief specific values that are accepted for cache loading in config.
  */
-static constexpr std::array<char const*, 3> kLOAD_CACHE_MODE = {
+static constexpr std::array<std::string_view, 3> kLoadCacheMode = {
     "sync",
     "async",
     "none",
@@ -79,12 +58,17 @@ static constexpr std::array<char const*, 3> kLOAD_CACHE_MODE = {
 /**
  * @brief specific values that are accepted for database type in config.
  */
-static constexpr std::array<char const*, 1> kDATABASE_TYPE = {"cassandra"};
+static constexpr std::array<std::string_view, 1> kDatabaseType = {"cassandra"};
 
 /**
  * @brief specific values that are accepted for server's processing_policy in config.
  */
-static constexpr std::array<char const*, 2> kPROCESSING_POLICY = {"parallel", "sequent"};
+static constexpr std::array<std::string_view, 2> kProcessingPolicy = {"parallel", "sequent"};
+
+/**
+ * @brief specific values that are accepted for database provider in config.
+ */
+static constexpr std::array<std::string_view, 2> kProvider = {"cassandra", "aws_keyspace"};
 
 /**
  * @brief An interface to enforce constraints on certain values within ClioConfigDefinition.
@@ -110,17 +94,22 @@ public:
 
 protected:
     /**
-     * @brief Creates an error message for all constraints that must satisfy certain hard-coded values.
+     * @brief Creates an error message for all constraints that must satisfy certain hard-coded
+     * values.
      *
-     * @tparam arrSize, the size of the array of hardcoded values
+     * @tparam ArrSize the size of the array of hardcoded values
      * @param key The key to the value
      * @param value The value the user provided
      * @param arr The array with hard-coded values to add to error message
      * @return The error message specifying what the value of key must be
      */
     template <std::size_t ArrSize>
-    constexpr std::string
-    makeErrorMsg(std::string_view key, Value const& value, std::array<char const*, ArrSize> arr) const
+    [[nodiscard]] constexpr std::string
+    makeErrorMsg(
+        std::string_view key,
+        Value const& value,
+        std::array<std::string_view, ArrSize> arr
+    ) const
     {
         // Extract the value from the variant
         auto const valueStr = std::visit([](auto const& v) { return fmt::format("{}", v); }, value);
@@ -140,7 +129,7 @@ protected:
      * @param val The value type to be checked
      * @return An Error object if the constraint is not met, nullopt otherwise
      */
-    virtual std::optional<Error>
+    [[nodiscard]] virtual std::optional<Error>
     checkTypeImpl(Value const& val) const = 0;
 
     /**
@@ -149,7 +138,7 @@ protected:
      * @param val The value type to be checked
      * @return An Error object if the constraint is not met, nullopt otherwise
      */
-    virtual std::optional<Error>
+    [[nodiscard]] virtual std::optional<Error>
     checkValueImpl(Value const& val) const = 0;
 
     /**
@@ -209,15 +198,17 @@ private:
     void
     print(std::ostream& stream) const override
     {
-        stream << fmt::format("The minimum value is `{}`. The maximum value is `{}`.", kPORT_MIN, kPORT_MAX);
+        stream << fmt::format(
+            "The minimum value is `{}`. The maximum value is `{}`.", kPortMin, kPortMax
+        );
     }
 
-    static constexpr uint32_t kPORT_MIN = 1;
-    static constexpr uint32_t kPORT_MAX = 65535;
+    static constexpr uint32_t kPortMin = 1;
+    static constexpr uint32_t kPortMax = 65535;
 };
 
 /**
- * @brief A constraint to ensure the IP address is valid.
+ * @brief A constraint to ensure the value is a valid IP address or hostname.
  */
 class ValidIPConstraint final : public Constraint {
 public:
@@ -255,20 +246,23 @@ private:
 };
 
 /**
- * @brief A constraint class to ensure the provided value is one of the specified values in an array.
+ * @brief A constraint class to ensure the provided value is one of the specified values in an
+ * array.
  *
- * @tparam arrSize The size of the array containing the valid values for the constraint
+ * @tparam ArrSize The size of the array containing the valid values for the constraint
  */
 template <std::size_t ArrSize>
 class OneOf final : public Constraint {
 public:
     /**
-     * @brief Constructs a constraint where the value must be one of the values in the provided array.
+     * @brief Constructs a constraint where the value must be one of the values in the provided
+     * array.
      *
      * @param key The key of the ConfigValue that has this constraint
      * @param arr The value that has this constraint must be of the values in arr
      */
-    constexpr OneOf(std::string_view key, std::array<char const*, ArrSize> arr) : key_{key}, arr_{arr}
+    constexpr OneOf(std::string_view key, std::array<std::string_view, ArrSize> arr)
+        : key_{key}, arr_{arr}
     {
     }
 
@@ -299,7 +293,9 @@ private:
     checkValueImpl(Value const& val) const override
     {
         namespace rg = std::ranges;
-        auto const check = [&val](std::string_view name) { return std::get<std::string>(val) == name; };
+        auto const check = [&val](std::string_view name) {
+            return std::get<std::string>(val) == name;
+        };
         if (rg::any_of(arr_, check))
             return std::nullopt;
 
@@ -315,7 +311,7 @@ private:
     print(std::ostream& stream) const override
     {
         std::string valuesStream;
-        std::ranges::for_each(arr_, [&valuesStream](std::string const& elem) {
+        std::ranges::for_each(arr_, [&valuesStream](std::string_view elem) {
             valuesStream += fmt::format(" `{}`,", elem);
         });
         // replace the last "," with "."
@@ -324,11 +320,13 @@ private:
     }
 
     std::string_view key_;
-    std::array<char const*, ArrSize> arr_;
+    std::array<std::string_view, ArrSize> arr_;
 };
 
 /**
  * @brief A constraint class to ensure an integer value is between two numbers (inclusive)
+ *
+ * @tparam NumType The numeric type of the bounds
  */
 template <typename NumType>
 class NumberValueConstraint final : public Constraint {
@@ -391,7 +389,7 @@ private:
 };
 
 /**
- * @brief A constraint to ensure a double number is positive
+ * @brief A constraint to ensure a number (int or double) is non-negative
  */
 class PositiveDouble final : public Constraint {
 public:
@@ -463,29 +461,92 @@ private:
     }
 };
 
-static constinit PortConstraint gValidatePort{};
-static constinit ValidIPConstraint gValidateIp{};
+static constinit PortConstraint gValidatePort{};   ///< Validates a network port number
+static constinit ValidIPConstraint gValidateIp{};  ///< Validates an IP address or hostname
 
-static constinit OneOf gValidateChannelName{"channel", Logger::kCHANNELS};
-static constinit OneOf gValidateLogLevelName{"log_level", kLOG_LEVELS};
-static constinit OneOf gValidateCassandraName{"database.type", kDATABASE_TYPE};
-static constinit OneOf gValidateLoadMode{"cache.load", kLOAD_CACHE_MODE};
-static constinit OneOf gValidateLogTag{"log_tag_style", kLOG_TAGS};
-static constinit OneOf gValidateProcessingPolicy{"server.processing_policy", kPROCESSING_POLICY};
+/**
+ * @brief Validates a log channel name
+ */
+static constinit OneOf gValidateChannelName{"channel", Logger::kChannels};
+/**
+ * @brief Validates a log level name
+ */
+static constinit OneOf gValidateLogLevelName{"log.level", kLogLevels};
+/**
+ * @brief Validates the database type
+ */
+static constinit OneOf gValidateCassandraName{"database.type", kDatabaseType};
+/**
+ * @brief Validates the cache load mode
+ */
+static constinit OneOf gValidateLoadMode{"cache.load", kLoadCacheMode};
+/**
+ * @brief Validates the log tag style
+ */
+static constinit OneOf gValidateLogTag{"log.tag_style", kLogTags};
+/**
+ * @brief Validates the server request processing policy
+ */
+static constinit OneOf gValidateProcessingPolicy{"server.processing_policy", kProcessingPolicy};
+/**
+ * @brief Validates the Cassandra-compatible database provider
+ */
+static constinit OneOf gValidateProvider{"database.cassandra.provider", kProvider};
 
-static constinit PositiveDouble gValidatePositiveDouble{};
+static constinit PositiveDouble gValidatePositiveDouble{};  ///< Validates a number is non-negative
 
+/**
+ * @brief Validates the number of markers used for the initial ledger load; must be in [1, 256]
+ */
 static constinit NumberValueConstraint<uint16_t> gValidateNumMarkers{1, 256};
-static constinit NumberValueConstraint<uint16_t> gValidateNumCursors{0, std::numeric_limits<uint16_t>::max()};
+/**
+ * @brief Validates a number of cache loading cursors; any uint16 value, including 0
+ */
+static constinit NumberValueConstraint<uint16_t> gValidateNumCursors{
+    0,
+    std::numeric_limits<uint16_t>::max()
+};
 
-// replication factor can be 0
-static constinit NumberValueConstraint<uint16_t> gValidateReplicationFactor{0, std::numeric_limits<uint16_t>::max()};
+/**
+ * @brief Validates the database replication factor; 0 is allowed
+ */
+static constinit NumberValueConstraint<uint16_t> gValidateReplicationFactor{
+    0,
+    std::numeric_limits<uint16_t>::max()
+};
 
-static constinit NumberValueConstraint<uint16_t> gValidateUint16{1, std::numeric_limits<uint16_t>::max()};
+/**
+ * @brief Validates a positive (non-zero) uint16 value
+ */
+static constinit NumberValueConstraint<uint16_t> gValidateUint16{
+    1,
+    std::numeric_limits<uint16_t>::max()
+};
 
-static constinit NumberValueConstraint<uint32_t> gValidateUint32{1, std::numeric_limits<uint32_t>::max()};
-static constinit NumberValueConstraint<uint32_t> gValidateNonNegativeUint32{0, std::numeric_limits<uint32_t>::max()};
-static constinit NumberValueConstraint<uint32_t> gValidateApiVersion{rpc::kAPI_VERSION_MIN, rpc::kAPI_VERSION_MAX};
+/**
+ * @brief Validates a positive (non-zero) uint32 value
+ */
+static constinit NumberValueConstraint<uint32_t> gValidateUint32{
+    1,
+    std::numeric_limits<uint32_t>::max()
+};
+/**
+ * @brief Validates a non-negative uint32 value (0 is allowed)
+ */
+static constinit NumberValueConstraint<uint32_t> gValidateNonNegativeUint32{
+    0,
+    std::numeric_limits<uint32_t>::max()
+};
+/**
+ * @brief Validates an API version; must be within the supported range of API versions
+ */
+static constinit NumberValueConstraint<uint32_t> gValidateApiVersion{
+    rpc::kApiVersionMin,
+    rpc::kApiVersionMax
+};
 
+/**
+ * @brief Validates that a value is a valid RPC command name
+ */
 static constinit RpcNameConstraint gRpcNameConstraint{};
 }  // namespace util::config

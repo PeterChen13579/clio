@@ -1,30 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "util/LoggerFixtures.hpp"
 #include "util/MockAssert.hpp"
 #include "util/config/ConfigConstraints.hpp"
 #include "util/config/ConfigValue.hpp"
 #include "util/config/Error.hpp"
 #include "util/config/Types.hpp"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -32,10 +12,11 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 
 using namespace util::config;
 
-struct ConfigValueTest : common::util::WithMockAssert, NoLoggerFixture {};
+struct ConfigValueTest : common::util::WithMockAssert {};
 
 TEST_F(ConfigValueTest, construct)
 {
@@ -71,7 +52,9 @@ TEST_F(ConfigValueTest, defaultValueWithDescription)
 
 TEST_F(ConfigValueTest, invalidDefaultValue)
 {
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const a = ConfigValue{ConfigType::String}.defaultValue(33); });
+    EXPECT_CLIO_ASSERT_FAIL({
+        [[maybe_unused]] auto const a = ConfigValue{ConfigType::String}.defaultValue(33);
+    });
 }
 
 TEST_F(ConfigValueTest, setValueWrongType)
@@ -117,7 +100,7 @@ TEST_F(ConfigValueConstraintTest, setValueWithConstraintTypeCheckError)
     EXPECT_CALL(constraint, checkTypeImpl).WillOnce(testing::Return(Error{"type error"}));
     auto const err = cv.setValue(value);
     EXPECT_TRUE(err.has_value());
-    EXPECT_EQ(err->error, "Unknown_key type error");
+    EXPECT_EQ(err->error, "Unknown_key type error");  // NOLINT(bugprone-unchecked-optional-access)
 }
 
 TEST_F(ConfigValueConstraintTest, defaultValueWithConstraint)
@@ -133,12 +116,13 @@ TEST_F(ConfigValueConstraintTest, defaultValueWithConstraintCheckError)
     EXPECT_CLIO_ASSERT_FAIL({
         EXPECT_CALL(constraint, checkTypeImpl).WillOnce(testing::Return(std::nullopt));
         EXPECT_CALL(constraint, checkValueImpl).WillOnce(testing::Return(Error{"value error"}));
-        [[maybe_unused]] auto const cv = ConfigValue{ConfigType::Integer}.defaultValue(123).withConstraint(constraint);
+        [[maybe_unused]] auto const cv =
+            ConfigValue{ConfigType::Integer}.defaultValue(123).withConstraint(constraint);
     });
 }
 
 // A test for each constraint so it's easy to change in the future
-struct ConstraintTest : NoLoggerFixture {};
+struct ConstraintTest : public virtual ::testing::Test {};
 
 TEST_F(ConstraintTest, PortConstraint)
 {
@@ -151,49 +135,72 @@ TEST_F(ConstraintTest, SetValuesOnPortConstraint)
 {
     auto cvPort = ConfigValue{ConfigType::Integer}.defaultValue(4444).withConstraint(gValidatePort);
     auto const err = cvPort.setValue(99999);
-    EXPECT_TRUE(err.has_value());
+    ASSERT_TRUE(err.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(err->error, "Unknown_key Port does not satisfy the constraint bounds");
     EXPECT_TRUE(cvPort.setValue(33.33).has_value());
-    EXPECT_EQ(cvPort.setValue(33.33).value().error, "Unknown_key value does not match type integer");
+    EXPECT_EQ(
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        cvPort.setValue(33.33)->error,
+        "Unknown_key value does not match type integer"
+    );
     EXPECT_FALSE(cvPort.setValue(1).has_value());
 
-    auto cvPort2 = ConfigValue{ConfigType::String}.defaultValue("4444").withConstraint(gValidatePort);
+    auto cvPort2 =
+        ConfigValue{ConfigType::String}.defaultValue("4444").withConstraint(gValidatePort);
     auto const strPortError = cvPort2.setValue("100000");
-    EXPECT_TRUE(strPortError.has_value());
+    ASSERT_TRUE(strPortError.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(strPortError->error, "Unknown_key Port does not satisfy the constraint bounds");
 }
 
 TEST_F(ConstraintTest, OneOfConstraintOneValue)
 {
-    std::array<char const*, 1> const arr = {"tracer"};
+    std::array<std::string_view, 1> const arr = {"tracer"};
     auto const databaseConstraint{OneOf{"database.type", arr}};
     EXPECT_FALSE(databaseConstraint.checkConstraint("tracer").has_value());
 
-    EXPECT_TRUE(databaseConstraint.checkConstraint(345).has_value());
-    EXPECT_EQ(databaseConstraint.checkConstraint(345)->error, R"(Key "database.type"'s value must be a string)");
+    {
+        auto const res = databaseConstraint.checkConstraint(345);
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, R"(Key "database.type"'s value must be a string)");
+    }
 
-    EXPECT_TRUE(databaseConstraint.checkConstraint("123.44").has_value());
-    EXPECT_EQ(
-        databaseConstraint.checkConstraint("123.44")->error,
-        R"(You provided value "123.44". Key "database.type"'s value must be one of the following: tracer)"
-    );
+    {
+        auto const res = databaseConstraint.checkConstraint("123.44");
+        ASSERT_TRUE(res.has_value());
+        EXPECT_EQ(
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+            res->error,
+            R"(You provided value "123.44". Key "database.type"'s value must be one of the following: tracer)"
+        );
+    }
 }
 
 TEST_F(ConstraintTest, OneOfConstraint)
 {
-    std::array<char const*, 3> const arr = {"123", "trace", "haha"};
-    auto const oneOfCons{OneOf{"log_level", arr}};
+    std::array<std::string_view, 3> const arr = {"123", "trace", "haha"};
+    auto const oneOfCons{OneOf{"log.level", arr}};
 
     EXPECT_FALSE(oneOfCons.checkConstraint("trace").has_value());
 
-    EXPECT_TRUE(oneOfCons.checkConstraint(345).has_value());
-    EXPECT_EQ(oneOfCons.checkConstraint(345)->error, R"(Key "log_level"'s value must be a string)");
+    {
+        auto const res = oneOfCons.checkConstraint(345);
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, R"(Key "log.level"'s value must be a string)");
+    }
 
-    EXPECT_TRUE(oneOfCons.checkConstraint("PETER_WAS_HERE").has_value());
-    EXPECT_EQ(
-        oneOfCons.checkConstraint("PETER_WAS_HERE")->error,
-        R"(You provided value "PETER_WAS_HERE". Key "log_level"'s value must be one of the following: 123, trace, haha)"
-    );
+    {
+        auto const res = oneOfCons.checkConstraint("PETER_WAS_HERE");
+        ASSERT_TRUE(res.has_value());
+        EXPECT_EQ(
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+            res->error,
+            R"(You provided value "PETER_WAS_HERE". Key "log.level"'s value must be one of the following: 123, trace, haha)"
+        );
+    }
 }
 
 TEST_F(ConstraintTest, IpConstraint)
@@ -215,6 +222,7 @@ TEST_F(ConstraintTest, IpConstraint)
 
     auto const err = ip.setValue("extra$@symbols");
     ASSERT_TRUE(err.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(err->error, "Unknown_key Ip is not a valid ip address or hostname");
 }
 
@@ -224,18 +232,28 @@ TEST_F(ConstraintTest, positiveNumConstraint)
     EXPECT_FALSE(numCons.checkConstraint(0));
     EXPECT_FALSE(numCons.checkConstraint(5));
 
-    EXPECT_TRUE(numCons.checkConstraint(true));
-    EXPECT_EQ(numCons.checkConstraint(true)->error, fmt::format("Number must be of type integer"));
+    {
+        auto const res = numCons.checkConstraint(true);
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, fmt::format("Number must be of type integer"));
+    }
 
-    EXPECT_TRUE(numCons.checkConstraint(8));
-    EXPECT_EQ(numCons.checkConstraint(8)->error, fmt::format("Number must be between {} and {}", 0, 5));
+    {
+        auto const res = numCons.checkConstraint(8);
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, fmt::format("Number must be between {} and {}", 0, 5));
+    }
 }
 
 TEST_F(ConstraintTest, SetValuesOnNumberConstraint)
 {
-    auto positiveNum = ConfigValue{ConfigType::Integer}.defaultValue(20u).withConstraint(gValidateUint16);
+    auto positiveNum =
+        ConfigValue{ConfigType::Integer}.defaultValue(20u).withConstraint(gValidateUint16);
     auto const err = positiveNum.setValue(-22, "key");
-    EXPECT_TRUE(err.has_value());
+    ASSERT_TRUE(err.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
     EXPECT_EQ(err->error, fmt::format("key Number must be between {} and {}", 1, 65535));
     EXPECT_FALSE(positiveNum.setValue(99, "key"));
 }
@@ -246,9 +264,20 @@ TEST_F(ConstraintTest, PositiveDoubleConstraint)
     EXPECT_FALSE(doubleCons.checkConstraint(0.2));
     EXPECT_FALSE(doubleCons.checkConstraint(5.54));
     EXPECT_FALSE(doubleCons.checkConstraint(3));
-    EXPECT_TRUE(doubleCons.checkConstraint("-5"));
-    EXPECT_EQ(doubleCons.checkConstraint("-5")->error, "Double number must be of type int or double");
-    EXPECT_EQ(doubleCons.checkConstraint(-5.6)->error, "Double number must be greater than or equal to 0");
+    {
+        auto const res = doubleCons.checkConstraint("-5");
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, "Double number must be of type int or double");
+    }
+
+    {
+        auto const res = doubleCons.checkConstraint(-5.6);
+        ASSERT_TRUE(res.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        EXPECT_EQ(res->error, "Double number must be greater than or equal to 0");
+    }
+
     EXPECT_FALSE(doubleCons.checkConstraint(12.1));
 }
 
@@ -257,7 +286,8 @@ struct ConstraintTestBundle {
     Constraint const& constraint;
 };
 
-struct ConstraintAssertTest : common::util::WithMockAssert, testing::WithParamInterface<ConstraintTestBundle> {};
+struct ConstraintAssertTest : common::util::WithMockAssert,
+                              testing::WithParamInterface<ConstraintTestBundle> {};
 
 INSTANTIATE_TEST_SUITE_P(
     EachConstraints,
@@ -283,24 +313,31 @@ TEST_P(ConstraintAssertTest, TestEachConstraint)
 {
     EXPECT_CLIO_ASSERT_FAIL({
         [[maybe_unused]] auto const a =
-            ConfigValue{ConfigType::Boolean}.defaultValue(true).withConstraint(GetParam().constraint);
+            ConfigValue{ConfigType::Boolean}.defaultValue(true).withConstraint(
+                GetParam().constraint
+            );
     });
 }
 
 TEST_F(ConstraintAssertTest, SetInvalidValueTypeStringAndBool)
 {
     EXPECT_CLIO_ASSERT_FAIL({
-        [[maybe_unused]] auto a = ConfigValue{ConfigType::String}.defaultValue(33).withConstraint(gValidateLoadMode);
+        [[maybe_unused]] auto const a =
+            ConfigValue{ConfigType::String}.defaultValue(33).withConstraint(gValidateLoadMode);
     });
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto a = ConfigValue{ConfigType::Boolean}.defaultValue(-66); });
+    EXPECT_CLIO_ASSERT_FAIL({
+        [[maybe_unused]] auto const a = ConfigValue{ConfigType::Boolean}.defaultValue(-66);
+    });
 }
 
 TEST_F(ConstraintAssertTest, OutOfBounceIntegerConstraint)
 {
     EXPECT_CLIO_ASSERT_FAIL({
-        [[maybe_unused]] auto a = ConfigValue{ConfigType::Integer}.defaultValue(999999).withConstraint(gValidateUint16);
+        [[maybe_unused]] auto const a =
+            ConfigValue{ConfigType::Integer}.defaultValue(999999).withConstraint(gValidateUint16);
     });
     EXPECT_CLIO_ASSERT_FAIL({
-        [[maybe_unused]] auto a = ConfigValue{ConfigType::Integer}.defaultValue(-66).withConstraint(gValidateUint32);
+        [[maybe_unused]] auto const a =
+            ConfigValue{ConfigType::Integer}.defaultValue(-66).withConstraint(gValidateUint32);
     });
 }

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/TestWsServer.hpp"
 
 #include "util/requests/Types.hpp"
@@ -33,8 +14,6 @@
 #include <boost/beast/core/role.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
 #include <boost/beast/http/field.hpp>
-#include <boost/beast/http/message.hpp>
-#include <boost/beast/http/string_body.hpp>
 #include <boost/beast/websocket/error.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <boost/beast/websocket/stream.hpp>
@@ -78,11 +57,14 @@ TestWsConnection::send(std::string const& message, boost::asio::yield_context yi
 }
 
 void
-TestWsConnection::sendPing(boost::beast::websocket::ping_data const& data, boost::asio::yield_context yield)
+TestWsConnection::sendPing(
+    boost::beast::websocket::ping_data const& data,
+    boost::asio::yield_context yield
+)
 {
     boost::beast::error_code errorCode;
     ws_.async_ping(data, yield[errorCode]);
-    [&]() { ASSERT_FALSE(errorCode) << errorCode.message(); }();
+    [&] { ASSERT_FALSE(errorCode) << errorCode.message(); }();
 }
 
 std::optional<std::string>
@@ -95,7 +77,7 @@ TestWsConnection::receive(boost::asio::yield_context yield)
     if (errorCode == websocket::error::closed)
         return std::nullopt;
 
-    [&]() { ASSERT_FALSE(errorCode) << errorCode.message(); }();
+    [&] { ASSERT_FALSE(errorCode) << errorCode.message(); }();
     return boost::beast::buffers_to_string(buffer.data());
 }
 
@@ -131,7 +113,7 @@ TestWsConnection::resetControlFrameCallback()
 
 TestWsServer::TestWsServer(asio::io_context& context, std::string const& host) : acceptor_(context)
 {
-    auto endpoint = asio::ip::tcp::endpoint(boost::asio::ip::make_address(host), 0);
+    auto const endpoint = asio::ip::tcp::endpoint(boost::asio::ip::make_address(host), 0);
     acceptor_.open(endpoint.protocol());
     acceptor_.set_option(asio::socket_base::reuse_address(true));
     acceptor_.bind(endpoint);
@@ -178,6 +160,15 @@ TestWsServer::acceptConnection(asio::yield_context yield)
     return TestWsConnection(std::move(ws), std::move(headers));
 }
 
+std::expected<TestWsConnection, util::requests::RequestError>
+TestWsServer::acceptConnectionSkippingSslAttempt(asio::yield_context yield)
+{
+    if (auto connection = acceptConnection(yield); connection)
+        return connection;
+
+    return acceptConnection(yield);
+}
+
 void
 TestWsServer::acceptConnectionAndDropIt(asio::yield_context yield)
 {
@@ -191,6 +182,6 @@ TestWsServer::acceptConnectionWithoutHandshake(boost::asio::yield_context yield)
     boost::beast::error_code errorCode;
     asio::ip::tcp::socket socket(acceptor_.get_executor());
     acceptor_.async_accept(socket, yield[errorCode]);
-    [&]() { ASSERT_FALSE(errorCode) << errorCode.message(); }();
+    [&] { ASSERT_FALSE(errorCode) << errorCode.message(); }();
     return socket;
 }

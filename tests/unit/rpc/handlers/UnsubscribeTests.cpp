@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/Errors.hpp"
 #include "rpc/RPCHelpers.hpp"
 #include "rpc/common/AnyHandler.hpp"
@@ -30,9 +11,11 @@
 
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/backends/BoostJson.hpp>
 #include <xrpl/protocol/Book.h>
 
 #include <cstdint>
@@ -42,14 +25,15 @@
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 using namespace feed;
 
 namespace {
 
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kACCOUNT2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kAccount2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kMptIssuanceId1 = "00000001A407AF5856CCF3C42619DAA925813FC955C72983";
+constexpr auto kMptIssuanceId2 = "00000002A407AF5856CCF3C42619DAA925813FC955C72983";
 
 }  // namespace
 
@@ -78,100 +62,98 @@ generateTestValuesForParametersTest()
             .testName = "AccountsNotArray",
             .testJson = R"JSON({"accounts": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accountsNotArray"
+            .expectedErrorMessage = "accountsNotArray",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsItemNotString",
             .testJson = R"JSON({"accounts": [123]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts'sItemNotString"
+            .expectedErrorMessage = "accounts'sItemNotString",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsItemInvalidString",
             .testJson = R"JSON({"accounts": ["123"]})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts'sItemMalformed"
+            .expectedErrorMessage = "accounts'sItemMalformed",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsEmptyArray",
             .testJson = R"JSON({"accounts": []})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts malformed."
+            .expectedErrorMessage = "accounts malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsProposedNotArray",
             .testJson = R"JSON({"accounts_proposed": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts_proposedNotArray"
+            .expectedErrorMessage = "accounts_proposedNotArray",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsProposedItemNotString",
             .testJson = R"JSON({"accounts_proposed": [123]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts_proposed'sItemNotString"
+            .expectedErrorMessage = "accounts_proposed'sItemNotString",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsProposedItemInvalidString",
             .testJson = R"JSON({"accounts_proposed": ["123"]})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts_proposed'sItemMalformed"
+            .expectedErrorMessage = "accounts_proposed'sItemMalformed",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "AccountsProposedEmptyArray",
             .testJson = R"JSON({"accounts_proposed": []})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts_proposed malformed."
+            .expectedErrorMessage = "accounts_proposed malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamsNotArray",
             .testJson = R"JSON({"streams": 1})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "streamsNotArray"
+            .expectedErrorMessage = "streamsNotArray",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamNotString",
             .testJson = R"JSON({"streams": [1]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "streamNotString"
+            .expectedErrorMessage = "streamNotString",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamNotValid",
             .testJson = R"JSON({"streams": ["1"]})JSON",
             .expectedError = "malformedStream",
-            .expectedErrorMessage = "Stream malformed."
+            .expectedErrorMessage = "Stream malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksNotArray",
             .testJson = R"JSON({"books": "1"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "booksNotArray"
+            .expectedErrorMessage = "booksNotArray",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemNotObject",
             .testJson = R"JSON({"books": ["1"]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "booksItemNotObject"
+            .expectedErrorMessage = "booksItemNotObject",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemMissingTakerPays",
             .testJson = R"JSON({"books": [{"taker_gets": {"currency": "XRP"}}]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Missing field 'taker_pays'"
+            .expectedErrorMessage = "Missing field 'taker_pays'",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemMissingTakerGets",
             .testJson = R"JSON({"books": [{"taker_pays": {"currency": "XRP"}}]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Missing field 'taker_gets'"
+            .expectedErrorMessage = "Missing field 'taker_gets'",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsNotObject",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": "USD"
@@ -179,16 +161,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Field 'taker_gets' is not an object"
+            .expectedErrorMessage = "Field 'taker_gets' is not an object",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysNotObject",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": "USD"
@@ -196,16 +176,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Field 'taker_pays' is not an object"
+            .expectedErrorMessage = "Field 'taker_pays' is not an object",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysMissingCurrency",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {}
@@ -213,16 +191,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsMissingCurrency",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {}
@@ -230,16 +206,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysCurrencyNotString",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -250,16 +224,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsCurrencyNotString",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -270,16 +242,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysInvalidCurrency",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -290,16 +260,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsInvalidCurrency",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -310,16 +278,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysMissingIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -329,16 +295,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_pays.issuer', expected non-XRP issuer."
+            .expectedErrorMessage = "Invalid field 'taker_pays.issuer', expected non-XRP issuer.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsMissingIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -348,16 +312,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', expected non-XRP issuer."
+            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', expected non-XRP issuer.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysIssuerNotString",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -368,16 +330,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "takerPaysIssuerNotString"
+            .expectedErrorMessage = "takerPaysIssuerNotString",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsIssuerNotString",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -388,16 +348,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "taker_gets.issuer should be string"
+            .expectedErrorMessage = "taker_gets.issuer should be string",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysInvalidIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -408,16 +366,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Source issuer is malformed."
+            .expectedErrorMessage = "Source issuer is malformed.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsInvalidIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -428,16 +384,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', bad issuer."
+            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', bad issuer.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsXRPHasIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "USD",
                             "issuer": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
                         },
@@ -449,16 +403,15 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Unneeded field 'taker_gets.issuer' for XRP currency specification."
+            .expectedErrorMessage =
+                "Unneeded field 'taker_gets.issuer' for XRP currency specification.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysXRPHasIssuer",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP",
                             "issuer": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
                         },
@@ -470,16 +423,15 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Unneeded field 'taker_pays.issuer' for XRP currency specification."
+            .expectedErrorMessage =
+                "Unneeded field 'taker_pays.issuer' for XRP currency specification.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemBadMartket",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -489,16 +441,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "badMarket",
-            .expectedErrorMessage = "badMarket"
+            .expectedErrorMessage = "No such market.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "BooksItemInvalidBoth",
             .testJson = R"JSON({
-                "books":
-                [
+                "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -510,25 +460,50 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "bothNotBool"
+            .expectedErrorMessage = "bothNotBool",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamPeerStatusNotSupport",
             .testJson = R"JSON({"streams": ["peer_status"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamConsensusNotSupport",
             .testJson = R"JSON({"streams": ["consensus"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
         },
         UnsubscribeParamTestCaseBundle{
             .testName = "StreamServerNotSupport",
             .testJson = R"JSON({"streams": ["server"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
+        },
+        UnsubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesNotArray",
+            .testJson =
+                R"JSON({"mpt_issuances": "00000001A407AF5856CCF3C42619DAA925813FC955C72983"})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        UnsubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesEmptyArray",
+            .testJson = R"JSON({"mpt_issuances": []})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        UnsubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesItemNotString",
+            .testJson = R"JSON({"mpt_issuances": [123]})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        UnsubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesItemInvalidString",
+            .testJson = R"JSON({"mpt_issuances": ["123"]})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
         },
     };
 }
@@ -537,7 +512,7 @@ INSTANTIATE_TEST_CASE_P(
     RPCUnsubscribe,
     UnsubscribeParameterTest,
     ValuesIn(generateTestValuesForParametersTest()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_P(UnsubscribeParameterTest, InvalidParams)
@@ -545,7 +520,7 @@ TEST_P(UnsubscribeParameterTest, InvalidParams)
     auto const testBundle = GetParam();
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{UnsubscribeHandler{mockSubscriptionManagerPtr_}};
-        auto const req = json::parse(testBundle.testJson);
+        auto const req = boost::json::parse(testBundle.testJson);
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -558,7 +533,8 @@ TEST_F(RPCUnsubscribeTest, EmptyResponse)
 {
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{UnsubscribeHandler{mockSubscriptionManagerPtr_}};
-        auto const output = handler.process(json::parse(R"JSON({})JSON"), Context{yield, session_});
+        auto const output =
+            handler.process(boost::json::parse(R"JSON({})JSON"), Context{yield, session_});
         ASSERT_TRUE(output);
         EXPECT_TRUE(output.result->as_object().empty());
     });
@@ -566,7 +542,7 @@ TEST_F(RPCUnsubscribeTest, EmptyResponse)
 
 TEST_F(RPCUnsubscribeTest, Streams)
 {
-    auto const input = json::parse(
+    auto const input = boost::json::parse(
         R"JSON({
             "streams": ["transactions_proposed", "transactions", "validations", "manifests", "book_changes", "ledger"]
         })JSON"
@@ -589,16 +565,27 @@ TEST_F(RPCUnsubscribeTest, Streams)
 
 TEST_F(RPCUnsubscribeTest, Accounts)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "accounts": ["{}", "{}"]
-        }})JSON",
-        kACCOUNT,
-        kACCOUNT2
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "accounts": ["{}", "{}"]
+            }})JSON",
+            kAccount,
+            kAccount2
+        )
+    );
 
-    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubAccount(rpc::accountFromStringStrict(kACCOUNT).value(), _)).Times(1);
-    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubAccount(rpc::accountFromStringStrict(kACCOUNT2).value(), _))
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_,
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        unsubAccount(*rpc::accountFromStringStrict(kAccount), _)
+    )
+        .Times(1);
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_,
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        unsubAccount(*rpc::accountFromStringStrict(kAccount2), _)
+    )
         .Times(1);
 
     runSpawn([&, this](auto yield) {
@@ -611,17 +598,27 @@ TEST_F(RPCUnsubscribeTest, Accounts)
 
 TEST_F(RPCUnsubscribeTest, AccountsProposed)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "accounts_proposed": ["{}", "{}"]
-        }})JSON",
-        kACCOUNT,
-        kACCOUNT2
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "accounts_proposed": ["{}", "{}"]
+            }})JSON",
+            kAccount,
+            kAccount2
+        )
+    );
 
-    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubProposedAccount(rpc::accountFromStringStrict(kACCOUNT).value(), _))
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_,
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        unsubProposedAccount(*rpc::accountFromStringStrict(kAccount), _)
+    )
         .Times(1);
-    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubProposedAccount(rpc::accountFromStringStrict(kACCOUNT2).value(), _))
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_,
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+        unsubProposedAccount(*rpc::accountFromStringStrict(kAccount2), _)
+    )
         .Times(1);
 
     runSpawn([&, this](auto yield) {
@@ -634,29 +631,32 @@ TEST_F(RPCUnsubscribeTest, AccountsProposed)
 
 TEST_F(RPCUnsubscribeTest, Books)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books": [
-                {{
-                    "taker_pays": {{
-                        "currency": "XRP"
-                    }},
-                    "taker_gets": {{
-                        "currency": "USD",
-                        "issuer": "{}"
-                    }},
-                    "both": true
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
+                    {{
+                        "taker_pays": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_gets": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }},
+                        "both": true
+                    }}
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
 
-    auto const parsedBookMaybe = rpc::parseBook(input.as_object().at("books").as_array()[0].as_object());
-    auto const book = parsedBookMaybe.value();
+    auto const parsedBookMaybe =
+        rpc::parseBook(input.as_object().at("books").as_array()[0].as_object());
+    auto const book = *parsedBookMaybe;
 
     EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubBook(book, _)).Times(1);
-    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubBook(ripple::reversed(book), _)).Times(1);
+    EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubBook(xrpl::reversed(book), _)).Times(1);
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{UnsubscribeHandler{mockSubscriptionManagerPtr_}};
@@ -668,27 +668,57 @@ TEST_F(RPCUnsubscribeTest, Books)
 
 TEST_F(RPCUnsubscribeTest, SingleBooks)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books": [
-                {{
-                    "taker_pays": {{
-                        "currency": "XRP"
-                    }},
-                    "taker_gets": {{
-                        "currency": "USD",
-                        "issuer": "{}"
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
+                    {{
+                        "taker_pays": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_gets": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }}
                     }}
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
 
-    auto const parsedBookMaybe = rpc::parseBook(input.as_object().at("books").as_array()[0].as_object());
-    auto const book = parsedBookMaybe.value();
+    auto const parsedBookMaybe =
+        rpc::parseBook(input.as_object().at("books").as_array()[0].as_object());
+    auto const book = *parsedBookMaybe;
 
     EXPECT_CALL(*mockSubscriptionManagerPtr_, unsubBook(book, _)).Times(1);
+
+    runSpawn([&, this](auto yield) {
+        auto const handler = AnyHandler{UnsubscribeHandler{mockSubscriptionManagerPtr_}};
+        auto const output = handler.process(input, Context{yield, session_});
+        ASSERT_TRUE(output);
+        EXPECT_TRUE(output.result->as_object().empty());
+    });
+}
+
+TEST_F(RPCUnsubscribeTest, MPTIssuances)
+{
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "mpt_issuances": ["{}", "{}"]
+            }})JSON",
+            kMptIssuanceId1,
+            kMptIssuanceId2
+        )
+    );
+
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_, unsubMPTIssuance(xrpl::uint192{kMptIssuanceId1}, session_)
+    );
+    EXPECT_CALL(
+        *mockSubscriptionManagerPtr_, unsubMPTIssuance(xrpl::uint192{kMptIssuanceId2}, session_)
+    );
 
     runSpawn([&, this](auto yield) {
         auto const handler = AnyHandler{UnsubscribeHandler{mockSubscriptionManagerPtr_}};
@@ -710,16 +740,19 @@ TEST(RPCUnsubscribeSpecTest, DeprecatedFields)
         {"rt_transactions", {"rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"}},
     };
     auto const spec = UnsubscribeHandler::spec(2);
-    auto const warnings = spec.check(json);
+    auto const warnings = rpc::spec::toJsonArray(spec.check(json));
     ASSERT_EQ(warnings.size(), 1);
     ASSERT_TRUE(warnings[0].is_object());
     auto const& warning = warnings[0].as_object();
     ASSERT_TRUE(warning.contains("id"));
     ASSERT_TRUE(warning.contains("message"));
-    EXPECT_EQ(warning.at("id").as_int64(), static_cast<int64_t>(rpc::WarningCode::WarnRpcDeprecated));
+    EXPECT_EQ(
+        warning.at("id").as_int64(), static_cast<int64_t>(rpc::WarningCode::WarnRpcDeprecated)
+    );
     for (auto const& field : {"url", "rt_accounts", "rt_accounts"}) {
         EXPECT_NE(
-            warning.at("message").as_string().find(fmt::format("Field '{}' is deprecated.", field)), std::string::npos
+            warning.at("message").as_string().find(fmt::format("Field '{}' is deprecated.", field)),
+            std::string::npos
         ) << warning;
     }
 }

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -102,7 +83,7 @@ public:
      *
      * @return The string representation of the tag
      */
-    std::string
+    [[nodiscard]] std::string
     toString() const
     {
         std::ostringstream oss;
@@ -119,7 +100,7 @@ public:
 template <typename Generator>
 class TagDecorator final : public BaseTagDecorator {
     using ParentType = std::optional<std::reference_wrapper<BaseTagDecorator const>>;
-    using TagType = typename Generator::TagType;
+    using TagType = Generator::TagType;
 
     ParentType parent_ = std::nullopt;
     TagType tag_ = Generator::next();
@@ -128,10 +109,11 @@ public:
     /**
      * @brief Create a new tag decorator with an optional parent.
      *
-     * If the `parent` is specified it will be streamed out as a chain when this decorator will decorate an ostream.
+     * If the `parent` is specified it will be streamed out as a chain when this decorator will
+     * decorate an ostream.
      *
-     * Note that if `parent` is specified it is your responsibility that the decorator referred to by `parent` outlives
-     * this decorator.
+     * Note that if `parent` is specified it is your responsibility that the decorator referred to
+     * by `parent` outlives this decorator.
      *
      * @param parent An optional parent tag decorator
      */
@@ -150,7 +132,7 @@ public:
         os << "[";
 
         if (parent_.has_value())
-            (*parent_).get().decorate(os);
+            parent_->get().decorate(os);
 
         os << tag_ << "] ";
     }
@@ -159,7 +141,8 @@ public:
 /**
  * @brief Specialization for a nop/null decorator.
  *
- * This generates a pass-through decorate member function which can be optimized away by the compiler.
+ * This generates a pass-through decorate member function which can be optimized away by the
+ * compiler.
  */
 template <>
 class TagDecorator<impl::NullTagGenerator> final : public BaseTagDecorator {
@@ -186,9 +169,9 @@ class TagDecoratorFactory final {
      * @brief Represents the type of tag decorator.
      */
     enum class Type {
-        NONE, /**< No decoration and no tag */
-        UUID, /**< Tag based on `boost::uuids::uuid`, thread-safe via mutex */
-        UINT  /**< atomic_uint64_t tag, thread-safe, lock-free */
+        NONE,  ///< No decoration and no tag
+        UUID,  ///< Tag based on `boost::uuids::uuid`, thread-safe via mutex
+        UINT,  ///< atomic_uint64_t tag, thread-safe, lock-free
     };
 
     Type type_;                        /*< The type of TagDecorator this factory produces */
@@ -206,7 +189,7 @@ class TagDecoratorFactory final {
         if (boost::iequals(style, "uuid"))
             return TagDecoratorFactory::Type::UUID;
 
-        ASSERT(false, "log_tag_style does not have valid value");
+        ASSERT(false, "log.tag_style does not have valid value");
         std::unreachable();
     }
 
@@ -219,7 +202,7 @@ public:
      * @param config The configuration as a json object
      */
     explicit TagDecoratorFactory(util::config::ClioConfigDefinition const& config)
-        : type_{getLogTagType(config.get<std::string>("log_tag_style"))}
+        : type_{getLogTagType(config.get<std::string>("log.tag_style"))}
     {
     }
 
@@ -234,7 +217,7 @@ public:
      *
      * @return An instance of the requested decorator
      */
-    std::unique_ptr<BaseTagDecorator>
+    [[nodiscard]] std::unique_ptr<BaseTagDecorator>
     make() const;
 
     /**
@@ -243,7 +226,7 @@ public:
      * @param parent The parent tag decorator to use
      * @return A new instance of the tag decorator factory
      */
-    TagDecoratorFactory
+    [[nodiscard]] TagDecoratorFactory
     with(ParentType parent) const noexcept;
 };
 
@@ -260,7 +243,8 @@ protected:
      *
      * @param tagFactory The factory to use
      */
-    explicit Taggable(util::TagDecoratorFactory const& tagFactory) : tagDecorator_{tagFactory.make()}
+    explicit Taggable(util::TagDecoratorFactory const& tagFactory)
+        : tagDecorator_{tagFactory.make()}
     {
     }
 
@@ -276,7 +260,7 @@ public:
      *
      * @return Reference to the tag decorator
      */
-    BaseTagDecorator const&
+    [[nodiscard]] BaseTagDecorator const&
     tag() const
     {
         return *tagDecorator_;

@@ -1,26 +1,9 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
+#include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/spawn.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/strand.hpp>
 
@@ -50,7 +33,7 @@ public:
     /**
      * @return The current delay value
      */
-    std::chrono::steady_clock::duration
+    [[nodiscard]] std::chrono::steady_clock::duration
     getDelay() const;
 
     /**
@@ -69,9 +52,13 @@ protected:
     /**
      * @return The next computed delay value
      */
-    virtual std::chrono::steady_clock::duration
+    [[nodiscard]] virtual std::chrono::steady_clock::duration
     nextDelay() const = 0;
 };
+
+/**
+ * @brief Owning pointer to a RetryStrategy
+ */
 using RetryStrategyPtr = std::unique_ptr<RetryStrategy>;
 
 /**
@@ -85,12 +72,35 @@ class Retry {
 
 public:
     /**
+     * @brief The delays to use between retry attempts
+     *
+     * Equal `initial` and `max` mean a flat delay with no backoff.
+     */
+    struct Delays {
+        std::chrono::steady_clock::duration initial;  ///< The delay before the first retry attempt
+        std::chrono::steady_clock::duration max;      ///< The upper bound the delay can grow to
+    };
+
+    /**
      * @brief Construct a new Retry object
      *
      * @param strategy The retry strategy to use
      * @param strand The strand to use for async operations
      */
-    Retry(RetryStrategyPtr strategy, boost::asio::strand<boost::asio::io_context::executor_type> strand);
+    Retry(
+        RetryStrategyPtr strategy,
+        boost::asio::strand<boost::asio::io_context::executor_type> strand
+    );
+
+    /**
+     * @brief Construct a new Retry object from any I/O executor
+     *
+     * For coroutines, pass `yield.get_executor()` and drive it with @ref wait().
+     *
+     * @param strategy The retry strategy to use
+     * @param executor The executor to run the retry timer on
+     */
+    Retry(RetryStrategyPtr strategy, boost::asio::any_io_executor executor);
 
     /**
      * @brief Destroy the Retry object
@@ -110,16 +120,27 @@ public:
         *canceled_ = false;
         timer_.expires_after(strategy_->getDelay());
         strategy_->increaseDelay();
-        timer_.async_wait(
-            [this, canceled = canceled_, func = std::forward<Fn>(func)](boost::system::error_code const& ec) {
-                if (ec == boost::asio::error::operation_aborted or *canceled) {
-                    return;
-                }
-                ++attemptNumber_;
-                func();
+        timer_.async_wait([this,
+                           canceled = canceled_,
+                           func = std::forward<Fn>(func)](boost::system::error_code const& ec) {
+            if (ec == boost::asio::error::operation_aborted or *canceled) {
+                return;
             }
-        );
+            ++attemptNumber_;
+            func();
+        });
     }
+
+    /**
+     * @brief Wait out the current delay by suspending the calling coroutine, then back off.
+     *
+     * Unlike @ref retry() this returns once the delay elapsed instead of scheduling a callback, so
+     * the caller can keep its own loop. Advances the delay and attempt number like @ref retry().
+     *
+     * @param yield The coroutine to suspend
+     */
+    void
+    wait(boost::asio::yield_context yield);
 
     /**
      * @brief Cancel scheduled retry if any
@@ -130,13 +151,13 @@ public:
     /**
      * @return The current attempt number
      */
-    size_t
+    [[nodiscard]] size_t
     attemptNumber() const;
 
     /**
      * @return The current delay value
      */
-    std::chrono::steady_clock::duration
+    [[nodiscard]] std::chrono::steady_clock::duration
     delayValue() const;
 
     /**
@@ -156,29 +177,36 @@ public:
     /**
      * @brief Construct a new Exponential Backoff Strategy object
      *
-     * @param delay The initial delay value
-     * @param maxDelay The maximum delay value
+     * @param delays The delays to use between attempts
      */
-    ExponentialBackoffStrategy(std::chrono::steady_clock::duration delay, std::chrono::steady_clock::duration maxDelay);
+    explicit ExponentialBackoffStrategy(Retry::Delays delays);
 
 private:
-    std::chrono::steady_clock::duration
+    [[nodiscard]] std::chrono::steady_clock::duration
     nextDelay() const override;
 };
 
 /**
  * @brief Create a retry mechanism with exponential backoff strategy
  *
- * @param delay The initial delay value
- * @param maxDelay The maximum delay value
+ * @param delays The delays to use between attempts
  * @param strand The strand to use for async operations
  * @return The retry object
  */
 Retry
 makeRetryExponentialBackoff(
-    std::chrono::steady_clock::duration delay,
-    std::chrono::steady_clock::duration maxDelay,
+    Retry::Delays delays,
     boost::asio::strand<boost::asio::io_context::executor_type> strand
 );
+
+/**
+ * @brief Create a retry mechanism with exponential backoff strategy on any I/O executor
+ *
+ * @param delays The delays to use between attempts
+ * @param executor The executor to run the retry timer on
+ * @return The retry object
+ */
+Retry
+makeRetryExponentialBackoff(Retry::Delays delays, boost::asio::any_io_executor executor);
 
 }  // namespace util

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/log/Logger.hpp"
@@ -41,7 +22,8 @@
 namespace util::requests {
 
 /**
- * @brief Interface for WebSocket connections. It is used to hide SSL and plain connections behind the same interface.
+ * @brief Interface for WebSocket connections. It is used to hide SSL and plain connections behind
+ * the same interface.
  *
  * @note WsConnection must not be destroyed while there are pending asynchronous operations on it.
  */
@@ -85,10 +67,17 @@ public:
      * @return Error if any
      */
     virtual std::optional<RequestError>
-    close(boost::asio::yield_context yield, std::chrono::steady_clock::duration timeout = kDEFAULT_TIMEOUT) = 0;
+    close(
+        boost::asio::yield_context yield,
+        std::chrono::steady_clock::duration timeout = kDefaultTimeout
+    ) = 0;
 
-    static constexpr std::chrono::seconds kDEFAULT_TIMEOUT{5}; /**< Default timeout for connecting */
+    static constexpr std::chrono::seconds kDefaultTimeout{5};  ///< Default timeout for connecting
 };
+
+/**
+ * @brief Owning pointer to a WebSocket connection
+ */
 using WsConnectionPtr = std::unique_ptr<WsConnection>;
 
 /**
@@ -99,8 +88,8 @@ class WsConnectionBuilder {
     std::string host_;
     std::string port_;
     std::vector<HttpHeader> headers_;
-    std::chrono::steady_clock::duration connectionTimeout_{kDEFAULT_TIMEOUT};
-    std::chrono::steady_clock::duration wsHandshakeTimeout_{kDEFAULT_TIMEOUT};
+    std::chrono::steady_clock::duration connectionTimeout_{kDefaultTimeout};
+    std::chrono::steady_clock::duration wsHandshakeTimeout_{kDefaultTimeout};
     std::string target_{"/"};
 
 public:
@@ -163,7 +152,7 @@ public:
      * @param yield yield context
      * @return WebSocket connection or error
      */
-    std::expected<WsConnectionPtr, RequestError>
+    [[nodiscard]] std::expected<WsConnectionPtr, RequestError>
     sslConnect(boost::asio::yield_context yield) const;
 
     /**
@@ -172,7 +161,7 @@ public:
      * @param yield yield context
      * @return WebSocket connection or error
      */
-    std::expected<WsConnectionPtr, RequestError>
+    [[nodiscard]] std::expected<WsConnectionPtr, RequestError>
     plainConnect(boost::asio::yield_context yield) const;
 
     /**
@@ -181,10 +170,10 @@ public:
      * @param yield yield context
      * @return WebSocket connection or error
      */
-    std::expected<WsConnectionPtr, RequestError>
+    [[nodiscard]] std::expected<WsConnectionPtr, RequestError>
     connect(boost::asio::yield_context yield) const;
 
-    static constexpr std::chrono::seconds kDEFAULT_TIMEOUT{5}; /**< Default timeout for connecting */
+    static constexpr std::chrono::seconds kDefaultTimeout{5};  ///< Default timeout for connecting
 
 private:
     template <typename StreamDataType>

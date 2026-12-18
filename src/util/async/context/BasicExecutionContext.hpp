@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -47,7 +28,8 @@
 /**
  * @brief This namespace implements an async framework built on top of execution contexts
  *
- * There are multiple execution contexts available, each with its own set of features and trade-offs.
+ * There are multiple execution contexts available, each with its own set of features and
+ * trade-offs.
  *
  * @see util::async::CoroExecutionContext
  * @see util::async::PoolExecutionContext
@@ -82,7 +64,7 @@ struct AsioPoolContext {
     AsioPoolContext(AsioPoolContext const&) = delete;
     AsioPoolContext(AsioPoolContext&&) = default;
 
-    Strand
+    [[nodiscard]] Strand
     makeStrand() const
     {
         ASSERT(executor, "Called after executor was moved from.");
@@ -103,7 +85,7 @@ struct AsioPoolContext {
             executor->join();
     }
 
-    Executor&
+    [[nodiscard]] Executor&
     getExecutor() const
     {
         ASSERT(executor, "Called after executor was moved from.");
@@ -120,8 +102,14 @@ struct AsioPoolContext {
  *
  * This execution context is used as the base for all specialized execution contexts.
  * Return values are handled by capturing them and returning them packaged as std::expected.
- * Exceptions may or may not be caught and handled depending on the error strategy. The default behavior is to catch and
- * package them as the error channel of std::expected.
+ * Exceptions may or may not be caught and handled depending on the error strategy. The default
+ * behavior is to catch and package them as the error channel of std::expected.
+ *
+ * @tparam ContextType The underlying context providing the executor, timer and strand types
+ * @tparam StopSourceType The stop source type used to request stopping of stoppable operations
+ * @tparam DispatcherType The strategy used to dispatch work onto the executor (post, spawn, sync)
+ * @tparam TimerContextProvider Provides the context used for scheduled and repeating operations
+ * @tparam ErrorHandlerType The strategy for catching and packaging exceptions from user functions
  */
 template <
     typename ContextType,
@@ -129,7 +117,7 @@ template <
     typename DispatcherType,
     typename TimerContextProvider = impl::SelfContextProvider,
     typename ErrorHandlerType = impl::DefaultErrorHandler>
-class BasicExecutionContext {
+class BasicExecutionContext : public ExecutionContextTag {
     ContextType context_;
 
     /** @cond */
@@ -137,36 +125,69 @@ class BasicExecutionContext {
     /** @endcond */
 
 public:
-    /** @brief Whether operations on this execution context are noexcept */
-    static constexpr bool kIS_NOEXCEPT = noexcept(ErrorHandlerType::wrap([](auto&) { throw 0; }));
+    /**
+     * @brief Whether operations on this execution context are noexcept
+     */
+    static constexpr bool kIsNoexcept = noexcept(ErrorHandlerType::wrap([](auto&) { throw 0; })) and
+        noexcept(ErrorHandlerType::catchAndAssert([] { throw 0; }));
 
-    using ContextHolderType = ContextType;
+    using ContextHolderType = ContextType;  ///< The underlying context type
 
-    using ExecutorType = typename ContextHolderType::Executor;
+    using ExecutorType = ContextHolderType::Executor;  ///< Executor of the underlying context
 
+    /**
+     * @brief The result type of operations: the value or an ExecutionError
+     *
+     * @tparam T The type of the value produced by the operation
+     */
     template <typename T>
     using ValueType = std::expected<T, ExecutionError>;
 
-    using StopSource = StopSourceType;
+    using StopSource = StopSourceType;  ///< The stop source type used by stoppable operations
 
-    using StopToken = typename StopSourceType::Token;
+    using StopToken = StopSourceType::Token;  ///< Stop token passed to stoppable user functions
 
+    /**
+     * @brief The operation type returned for stoppable work on this context
+     *
+     * @tparam T The type of the value produced by the operation
+     */
     template <typename T>
     using StoppableOperation = StoppableOperation<ValueType<T>, StopSourceType>;
 
+    /**
+     * @brief The operation type returned for non-stoppable work on this context
+     *
+     * @tparam T The type of the value produced by the operation
+     */
     template <typename T>
     using Operation = Operation<ValueType<T>>;
 
-    using Strand = impl::
-        BasicStrand<BasicExecutionContext, StopSourceType, DispatcherType, TimerContextProvider, ErrorHandlerType>;
+    /**
+     * @brief The strand type created by this context to serialize execution
+     */
+    using Strand = impl::BasicStrand<
+        BasicExecutionContext,
+        StopSourceType,
+        DispatcherType,
+        TimerContextProvider,
+        ErrorHandlerType>;
 
-    using Timer = typename ContextHolderType::Timer;
+    using Timer = ContextHolderType::Timer;  ///< The timer type of the underlying context
 
-    // note: scheduled operations are always stoppable
+    /**
+     * @brief The operation type returned for work scheduled after a delay
+     * @note Scheduled operations are always stoppable
+     *
+     * @tparam T The type of the value produced by the operation
+     */
     template <typename T>
     using ScheduledOperation = ScheduledOperation<BasicExecutionContext, StoppableOperation<T>>;
 
-    // note: repeating operations are always stoppable and must return void
+    /**
+     * @brief The operation type returned for work executed repeatedly at an interval
+     * @note Repeating operations are always stoppable and must return void
+     */
     using RepeatedOperation = RepeatingOperation<BasicExecutionContext>;
 
     /**
@@ -181,7 +202,7 @@ public:
     /**
      * @brief Stops the underlying thread pool.
      */
-    ~BasicExecutionContext()
+    ~BasicExecutionContext() override
     {
         stop();
     }
@@ -202,24 +223,28 @@ public:
         SomeStdDuration auto delay,
         SomeHandlerWith<StopToken> auto&& fn,
         std::optional<std::chrono::milliseconds> timeout = std::nullopt
-    ) noexcept(kIS_NOEXCEPT)
+    ) noexcept(kIsNoexcept)
     {
-        if constexpr (not std::is_same_v<decltype(TimerContextProvider::getContext(*this)), decltype(*this)>) {
+        if constexpr (not std::is_same_v<
+                          decltype(TimerContextProvider::getContext(*this)),
+                          decltype(*this)>) {
             return TimerContextProvider::getContext(*this).scheduleAfter(
                 delay, std::forward<decltype(fn)>(fn), timeout
             );
         } else {
-            using FnRetType = std::decay_t<decltype(fn(std::declval<StopToken>()))>;
+            using FnRetType = std::decay_t<std::invoke_result_t<decltype(fn), StopToken>>;
             return ScheduledOperation<FnRetType>(
                 impl::extractAssociatedExecutor(*this),
                 delay,
                 [this, timeout, fn = std::forward<decltype(fn)>(fn)](auto) mutable {
                     return this->execute(
-                        [fn = std::forward<decltype(fn)>(fn)](auto stopToken) {
+                        [fn = std::forward<decltype(fn)>(fn)](auto stopToken) mutable {
                             if constexpr (std::is_void_v<FnRetType>) {
-                                fn(std::move(stopToken));
+                                std::invoke(std::forward<decltype(fn)>(fn), std::move(stopToken));
                             } else {
-                                return fn(std::move(stopToken));
+                                return std::invoke(
+                                    std::forward<decltype(fn)>(fn), std::move(stopToken)
+                                );
                             }
                         },
                         timeout
@@ -233,7 +258,8 @@ public:
      * @brief Schedule an operation on the execution context
      *
      * @param delay The delay after which the operation should be executed
-     * @param fn The block of code to execute with stop token as the first arg and cancellation flag as the second arg
+     * @param fn The block of code to execute with stop token as the first arg and cancellation flag
+     * as the second arg
      * @param timeout The optional timeout duration after which the operation will be cancelled
      * @return A scheduled stoppable operation that can be used to wait for the result
      */
@@ -242,25 +268,33 @@ public:
         SomeStdDuration auto delay,
         SomeHandlerWith<StopToken, bool> auto&& fn,
         std::optional<std::chrono::milliseconds> timeout = std::nullopt
-    ) noexcept(kIS_NOEXCEPT)
+    ) noexcept(kIsNoexcept)
     {
-        if constexpr (not std::is_same_v<decltype(TimerContextProvider::getContext(*this)), decltype(*this)>) {
+        if constexpr (not std::is_same_v<
+                          decltype(TimerContextProvider::getContext(*this)),
+                          decltype(*this)>) {
             return TimerContextProvider::getContext(*this).scheduleAfter(
                 delay, std::forward<decltype(fn)>(fn), timeout
             );
         } else {
-            using FnRetType = std::decay_t<decltype(fn(std::declval<StopToken>(), true))>;
+            using FnRetType = std::decay_t<std::invoke_result_t<decltype(fn), StopToken, bool>>;
             return ScheduledOperation<FnRetType>(
                 impl::extractAssociatedExecutor(*this),
                 delay,
                 [this, timeout, fn = std::forward<decltype(fn)>(fn)](auto ec) mutable {
                     return this->execute(
                         [fn = std::forward<decltype(fn)>(fn),
-                         isAborted = (ec == boost::asio::error::operation_aborted)](auto stopToken) {
+                         isAborted = (ec == boost::asio::error::operation_aborted)](
+                            auto stopToken
+                        ) mutable {
                             if constexpr (std::is_void_v<FnRetType>) {
-                                fn(std::move(stopToken), isAborted);
+                                std::invoke(
+                                    std::forward<decltype(fn)>(fn), std::move(stopToken), isAborted
+                                );
                             } else {
-                                return fn(std::move(stopToken), isAborted);
+                                return std::invoke(
+                                    std::forward<decltype(fn)>(fn), std::move(stopToken), isAborted
+                                );
                             }
                         },
                         timeout
@@ -279,12 +313,21 @@ public:
      * @return A repeating stoppable operation that can be used to wait for its cancellation
      */
     [[nodiscard]] auto
-    executeRepeatedly(SomeStdDuration auto interval, SomeHandlerWithoutStopToken auto&& fn) noexcept(kIS_NOEXCEPT)
+    executeRepeatedly(
+        SomeStdDuration auto interval,
+        SomeHandlerWithoutStopToken auto&& fn
+    ) noexcept(kIsNoexcept)
     {
-        if constexpr (not std::is_same_v<decltype(TimerContextProvider::getContext(*this)), decltype(*this)>) {
-            return TimerContextProvider::getContext(*this).executeRepeatedly(interval, std::forward<decltype(fn)>(fn));
+        if constexpr (not std::is_same_v<
+                          decltype(TimerContextProvider::getContext(*this)),
+                          decltype(*this)>) {
+            return TimerContextProvider::getContext(*this).executeRepeatedly(
+                interval, std::forward<decltype(fn)>(fn)
+            );
         } else {
-            return RepeatedOperation(impl::extractAssociatedExecutor(*this), interval, std::forward<decltype(fn)>(fn));
+            return RepeatedOperation(
+                impl::extractAssociatedExecutor(*this), interval, std::forward<decltype(fn)>(fn)
+            );
         }
     }
 
@@ -299,7 +342,7 @@ public:
     execute(
         SomeHandlerWith<StopToken> auto&& fn,
         std::optional<std::chrono::milliseconds> timeout = std::nullopt
-    ) noexcept(kIS_NOEXCEPT)
+    ) noexcept(kIsNoexcept)
     {
         return DispatcherType::dispatch(
             context_,
@@ -307,15 +350,18 @@ public:
             ErrorHandlerType::wrap([this, timeout, fn = std::forward<decltype(fn)>(fn)](
                                        auto& outcome, auto& stopSource, auto stopToken
                                    ) mutable {
-                [[maybe_unused]] auto timeoutHandler =
-                    impl::getTimeoutHandleIfNeeded(TimerContextProvider::getContext(*this), timeout, stopSource);
+                [[maybe_unused]] auto const timeoutHandler = impl::getTimeoutHandleIfNeeded(
+                    TimerContextProvider::getContext(*this), timeout, stopSource
+                );
 
-                using FnRetType = std::decay_t<decltype(fn(std::declval<StopToken>()))>;
+                using FnRetType = std::decay_t<std::invoke_result_t<decltype(fn), StopToken>>;
                 if constexpr (std::is_void_v<FnRetType>) {
-                    fn(std::move(stopToken));
+                    std::invoke(std::forward<decltype(fn)>(fn), std::move(stopToken));
                     outcome.setValue();
                 } else {
-                    outcome.setValue(fn(std::move(stopToken)));
+                    outcome.setValue(
+                        std::invoke(std::forward<decltype(fn)>(fn), std::move(stopToken))
+                    );
                 }
             })
         );
@@ -329,7 +375,9 @@ public:
      * @return A stoppable operation that can be used to wait for the result
      */
     [[nodiscard]] auto
-    execute(SomeHandlerWith<StopToken> auto&& fn, SomeStdDuration auto timeout) noexcept(kIS_NOEXCEPT)
+    execute(SomeHandlerWith<StopToken> auto&& fn, SomeStdDuration auto timeout) noexcept(
+        kIsNoexcept
+    )
     {
         return execute(
             std::forward<decltype(fn)>(fn),
@@ -340,25 +388,38 @@ public:
     /**
      * @brief Schedule an operation on the execution context
      *
-     * @param fn The block of code to execute. Signature is `Type()` where `Type` is the return type.
+     * @param fn The block of code to execute. Signature is `Type()` where `Type` is the return
+     * type.
      * @return A unstoppable operation that can be used to wait for the result
      */
     [[nodiscard]] auto
-    execute(SomeHandlerWithoutStopToken auto&& fn) noexcept(kIS_NOEXCEPT)
+    execute(SomeHandlerWithoutStopToken auto&& fn) noexcept(kIsNoexcept)
     {
         return DispatcherType::dispatch(
             context_,
             impl::outcomeForHandler<StopSourceType>(fn),
             ErrorHandlerType::wrap([fn = std::forward<decltype(fn)>(fn)](auto& outcome) mutable {
-                using FnRetType = std::decay_t<decltype(fn())>;
+                using FnRetType = std::decay_t<std::invoke_result_t<decltype(fn)>>;
                 if constexpr (std::is_void_v<FnRetType>) {
-                    fn();
+                    std::invoke(std::forward<decltype(fn)>(fn));
                     outcome.setValue();
                 } else {
-                    outcome.setValue(fn());
+                    outcome.setValue(std::invoke(std::forward<decltype(fn)>(fn)));
                 }
             })
         );
+    }
+
+    /**
+     * @brief Schedule an operation on the execution context without expectations of a result
+     * @note Exceptions are caught internally and `ASSERT`ed on
+     *
+     * @param fn The block of code to execute
+     */
+    void
+    submit(SomeHandlerWithoutStopToken auto&& fn) noexcept(kIsNoexcept)
+    {
+        DispatcherType::post(context_, ErrorHandlerType::catchAndAssert(fn));
     }
 
     /**
@@ -389,6 +450,20 @@ public:
     {
         context_.join();
     }
+
+    /**
+     * @brief Get the underlying executor.
+     *
+     * Provides access to the wrapped executor for cases where the execution context
+     * needs to interact with components that require explicit executor access (like Channel).
+     *
+     * @return Reference to the underlying executor
+     */
+    ContextType::Executor&
+    getExecutor()
+    {
+        return context_.getExecutor();
+    }
 };
 
 /**
@@ -396,20 +471,22 @@ public:
  *
  * This execution context uses `asio::spawn` to create a coroutine per executed operation.
  * The stop token that is sent to the lambda to execute is YieldContextStopSource::Token
- * and is special in the way that each time your code checks `token.isStopRequested()` the coroutine will
- * be suspended and other work such as timers and/or other operations in the queue will get a chance to run.
- * This makes it possible to have 1 thread in the execution context and still be able to execute operations AND timers
- * at the same time.
+ * and is special in the way that each time your code checks `token.isStopRequested()` the coroutine
+ * will be suspended and other work such as timers and/or other operations in the queue will get a
+ * chance to run. This makes it possible to have 1 thread in the execution context and still be able
+ * to execute operations AND timers at the same time.
  */
-using CoroExecutionContext =
-    BasicExecutionContext<impl::AsioPoolContext, impl::YieldContextStopSource, impl::SpawnDispatchStrategy>;
+using CoroExecutionContext = BasicExecutionContext<
+    impl::AsioPoolContext,
+    impl::YieldContextStopSource,
+    impl::SpawnDispatchStrategy>;
 
 /**
  * @brief A asio::thread_pool-based execution context.
  *
  * This execution context uses `asio::post` to dispatch operations to the thread pool.
- * Please note that this execution context can't handle timers and operations at the same time iff you have exactly 1
- * thread in the thread pool.
+ * Please note that this execution context can't handle timers and operations at the same time iff
+ * you have exactly 1 thread in the thread pool.
  */
 using PoolExecutionContext =
     BasicExecutionContext<impl::AsioPoolContext, impl::BasicStopSource, impl::PostDispatchStrategy>;

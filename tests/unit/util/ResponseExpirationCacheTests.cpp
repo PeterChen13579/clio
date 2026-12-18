@@ -1,308 +1,114 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "rpc/Errors.hpp"
-#include "util/AsioContextTestFixture.hpp"
-#include "util/MockAssert.hpp"
 #include "util/ResponseExpirationCache.hpp"
 
-#include <boost/asio/spawn.hpp>
 #include <boost/json/object.hpp>
-#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <string>
 #include <thread>
-#include <unordered_set>
 
 using namespace util;
-using testing::MockFunction;
-using testing::Return;
-using testing::StrictMock;
 
-struct ResponseExpirationCacheTest : SyncAsioContextTest {
-    using MockUpdater = StrictMock<MockFunction<
-        std::expected<ResponseExpirationCache::EntryData, ResponseExpirationCache::Error>(boost::asio::yield_context)>>;
-    using MockVerifier = StrictMock<MockFunction<bool(ResponseExpirationCache::EntryData const&)>>;
-
-    std::string const cmd = "server_info";
-    boost::json::object const obj = {{"some key", "some value"}};
-    MockUpdater mockUpdater;
-    MockVerifier mockVerifier;
+struct ResponseExpirationCacheTests : public ::testing::Test {
+protected:
+    ResponseExpirationCache cache_{std::chrono::seconds{100}, {"key"}};
+    boost::json::object bareRequest_{{"command", "key"}};
+    boost::json::object object_{{"key", "value"}};
 };
 
-TEST_F(ResponseExpirationCacheTest, ShouldCacheDeterminesIfCommandIsCacheable)
+TEST_F(ResponseExpirationCacheTests, PutAndGetNotExpired)
 {
-    std::unordered_set<std::string> const cmds = {cmd, "account_info"};
-    ResponseExpirationCache cache{std::chrono::seconds(10), cmds};
+    EXPECT_FALSE(cache_.get("key", bareRequest_).has_value());
 
-    for (auto const& c : cmds) {
-        EXPECT_TRUE(cache.shouldCache(c));
-    }
+    cache_.put("key", bareRequest_, object_);
+    auto result = cache_.get("key", bareRequest_);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, object_);  // NOLINT(bugprone-unchecked-optional-access)
+    result = cache_.get("key2", bareRequest_);
+    ASSERT_FALSE(result.has_value());
 
-    EXPECT_FALSE(cache.shouldCache("account_tx"));
-    EXPECT_FALSE(cache.shouldCache("ledger"));
-    EXPECT_FALSE(cache.shouldCache("submit"));
-    EXPECT_FALSE(cache.shouldCache(""));
+    cache_.put("key2", bareRequest_, object_);
+    result = cache_.get("key2", bareRequest_);
+    ASSERT_FALSE(result.has_value());
 }
 
-TEST_F(ResponseExpirationCacheTest, ShouldCacheEmptySetMeansNothingCacheable)
+TEST_F(ResponseExpirationCacheTests, Invalidate)
 {
-    std::unordered_set<std::string> const emptyCmds;
-    ResponseExpirationCache cache{std::chrono::seconds(10), emptyCmds};
-
-    EXPECT_FALSE(cache.shouldCache("server_info"));
-    EXPECT_FALSE(cache.shouldCache("account_info"));
-    EXPECT_FALSE(cache.shouldCache("any_command"));
-    EXPECT_FALSE(cache.shouldCache(""));
+    cache_.put("key", bareRequest_, object_);
+    cache_.invalidate();
+    EXPECT_FALSE(cache_.get("key", bareRequest_).has_value());
 }
 
-TEST_F(ResponseExpirationCacheTest, ShouldCacheCaseMatchingIsRequired)
+TEST_F(ResponseExpirationCacheTests, GetExpired)
 {
-    std::unordered_set<std::string> const specificCmds = {cmd};
-    ResponseExpirationCache cache{std::chrono::seconds(10), specificCmds};
+    ResponseExpirationCache cache{std::chrono::milliseconds{1}, {"key"}};
+    auto const response = boost::json::object{{"key", "value"}};
+    auto const req = boost::json::object{{"command", "key"}};
 
-    EXPECT_TRUE(cache.shouldCache(cmd));
-    EXPECT_FALSE(cache.shouldCache("SERVER_INFO"));
-    EXPECT_FALSE(cache.shouldCache("Server_Info"));
+    cache.put("key", req, response);
+    std::this_thread::sleep_for(std::chrono::milliseconds{2});
+
+    auto const result = cache.get("key", req);
+    EXPECT_FALSE(result);
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateNoValueInCacheCallsUpdaterAndVerifier)
+TEST_F(ResponseExpirationCacheTests, BareRequestCommandOnlyIsCached)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = obj,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-    });
+    boost::json::object const req{{"command", "key"}};
+    cache_.put("key", req, object_);
+    auto const result = cache_.get("key", req);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, object_);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateExpiredValueInCacheCallsUpdaterAndVerifier)
+TEST_F(ResponseExpirationCacheTests, BareRequestWithIdIsCached)
 {
-    ResponseExpirationCache cache{std::chrono::milliseconds(1), {cmd}};
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        boost::json::object const expiredObject = {{"some key", "expired value"}};
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = expiredObject,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), expiredObject);
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(
-                ResponseExpirationCache::EntryData{.lastUpdated = std::chrono::steady_clock::now(), .response = obj}
-            ));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        result = cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-    });
+    boost::json::object const req{{"command", "key"}, {"id", 42}};
+    cache_.put("key", req, object_);
+    auto const result = cache_.get("key", req);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, object_);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateCachedValueNotExpiredDoesNotCallUpdaterOrVerifier)
+TEST_F(ResponseExpirationCacheTests, BareRequestMethodAndIdIsCached)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        // First call to populate cache
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = obj,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-
-        // Second call should use cached value and not call updater/verifier
-        result = cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-    });
+    boost::json::object const req{{"method", "key"}, {"id", "req-1"}};
+    cache_.put("key", req, object_);
+    auto const result = cache_.get("key", req);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, object_);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateHandlesErrorFromUpdater)
+TEST_F(ResponseExpirationCacheTests, NonBareGetReturnNulloptAfterBarePut)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
+    boost::json::object const bareReq{{"command", "key"}};
+    boost::json::object const nonBareReq{{"command", "key"}, {"limit", 50}};
 
-    ResponseExpirationCache::Error const error{
-        .status = rpc::Status{rpc::ClioError::EtlConnectionError}, .warnings = {}
-    };
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_CALL(mockUpdater, Call).WillOnce(Return(std::unexpected(error)));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_FALSE(result.has_value());
-        EXPECT_EQ(result.error(), error);
-    });
+    cache_.put("key", bareReq, object_);
+    ASSERT_TRUE(cache_.get("key", bareReq).has_value());
+    EXPECT_FALSE(cache_.get("key", nonBareReq).has_value());
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateVerifierRejection)
+TEST_F(ResponseExpirationCacheTests, NonBarePutDoesNotStore)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
+    boost::json::object const nonBareReq{{"command", "key"}, {"limit", 50}};
+    boost::json::object const bareReq{{"command", "key"}};
 
-    runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = obj,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(false));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-
-        boost::json::object const anotherObj = {{"some key", "another value"}};
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = anotherObj,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        result = cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), anotherObj);
-    });
+    cache_.put("key", nonBareReq, object_);
+    EXPECT_FALSE(cache_.get("key", bareReq).has_value());
 }
 
-TEST_F(ResponseExpirationCacheTest, GetOrUpdateMultipleConcurrentUpdates)
+TEST_F(ResponseExpirationCacheTests, ApiVersionMakesRequestNonBare)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
-    bool waitingCoroutineFinished = false;
-
-    auto waitingCoroutine = [&](boost::asio::yield_context yield) {
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-        waitingCoroutineFinished = true;
-    };
-
-    EXPECT_CALL(mockUpdater, Call)
-        .WillOnce(
-            [this, &waitingCoroutine](boost::asio::yield_context yield
-            ) -> std::expected<ResponseExpirationCache::EntryData, ResponseExpirationCache::Error> {
-                boost::asio::spawn(yield, waitingCoroutine);
-                return ResponseExpirationCache::EntryData{
-                    .lastUpdated = std::chrono::steady_clock::now(),
-                    .response = obj,
-                };
-            }
-        );
-    EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-    runSpawnWithTimeout(std::chrono::seconds{1}, [&](boost::asio::yield_context yield) {
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-        ASSERT_FALSE(waitingCoroutineFinished);
-    });
+    boost::json::object const req{{"command", "key"}, {"api_version", 1}};
+    cache_.put("key", req, object_);
+    EXPECT_FALSE(cache_.get("key", req).has_value());
 }
 
-TEST_F(ResponseExpirationCacheTest, InvalidateForcesRefresh)
+TEST_F(ResponseExpirationCacheTests, BareRequestIdOnlyIsCached)
 {
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        boost::json::object const oldObject = {{"some key", "old value"}};
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = oldObject,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        auto result =
-            cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), oldObject);
-
-        cache.invalidate();
-
-        EXPECT_CALL(mockUpdater, Call)
-            .WillOnce(Return(ResponseExpirationCache::EntryData{
-                .lastUpdated = std::chrono::steady_clock::now(),
-                .response = obj,
-            }));
-        EXPECT_CALL(mockVerifier, Call).WillOnce(Return(true));
-
-        result = cache.getOrUpdate(yield, "server_info", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction());
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(result.value(), obj);
-    });
-}
-
-struct ResponseExpirationCacheAssertTest : common::util::WithMockAssert, ResponseExpirationCacheTest {};
-
-TEST_F(ResponseExpirationCacheAssertTest, NonCacheableCommandThrowsAssertion)
-{
-    ResponseExpirationCache cache{std::chrono::seconds(10), {cmd}};
-
-    ASSERT_FALSE(cache.shouldCache("non_cacheable_command"));
-
-    runSpawn([&](boost::asio::yield_context yield) {
-        EXPECT_CLIO_ASSERT_FAIL({
-            [[maybe_unused]]
-            auto const v = cache.getOrUpdate(
-                yield, "non_cacheable_command", mockUpdater.AsStdFunction(), mockVerifier.AsStdFunction()
-            );
-        });
-    });
+    boost::json::object const req{{"id", 7}};
+    cache_.put("key", req, object_);
+    auto const result = cache_.get("key", req);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, object_);  // NOLINT(bugprone-unchecked-optional-access)
 }

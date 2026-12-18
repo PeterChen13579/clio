@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/MockAssert.hpp"
 #include "util/config/ConfigConstraints.hpp"
 #include "util/config/ConfigDefinition.hpp"
@@ -78,7 +59,8 @@ TEST_F(ValueViewTest, DifferentIntegerTest)
 
 TEST_F(ValueViewTest, IntegerAsDoubleTypeValue)
 {
-    auto const cv = ConfigValue{ConfigType::Double}.defaultValue(432).withConstraint(gValidatePositiveDouble);
+    auto const cv =
+        ConfigValue{ConfigType::Double}.defaultValue(432).withConstraint(gValidatePositiveDouble);
     ValueView const vv{cv};
     auto const doubleVal = vv.asFloat();
     auto const floatVal = vv.asDouble();
@@ -100,8 +82,8 @@ TEST_F(ValueViewTest, OptionalValues)
     ValueView const vv3{cv3};
     ValueView const vv4{cv4};
 
-    EXPECT_EQ(vv.asOptional<uint32_t>().value(), 432);
-    EXPECT_EQ(vv.asOptional<uint64_t>().value(), 432);
+    EXPECT_EQ(*vv.asOptional<uint32_t>(), 432);  // NOLINT(bugprone-unchecked-optional-access)
+    EXPECT_EQ(*vv.asOptional<uint64_t>(), 432);  // NOLINT(bugprone-unchecked-optional-access)
     EXPECT_EQ(vv2.asOptional<uint64_t>(), std::nullopt);
     EXPECT_EQ(vv3.asOptional<std::string>(), std::nullopt);
     EXPECT_EQ(vv4.asOptional<std::string>(), "hello");
@@ -112,15 +94,15 @@ struct ValueViewAssertTest : common::util::WithMockAssert, ValueViewTest {};
 TEST_F(ValueViewAssertTest, WrongTypes)
 {
     auto const vv = configData.getValueView("header.port");
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto unused = vv.asBool(); });
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto unused = vv.asString(); });
+    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const unused = vv.asBool(); });
+    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const unused = vv.asString(); });
 
     auto const cv = ConfigValue{ConfigType::Integer}.defaultValue(-5);
     auto const vv2 = ValueView(cv);
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto unused = vv2.asIntType<uint32_t>(); });
+    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const unused = vv2.asIntType<uint32_t>(); });
 
     auto const cv2 = ConfigValue{ConfigType::String}.defaultValue("asdf");
     auto const vv3 = ValueView(cv2);
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto unused = vv3.asDouble(); });
-    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto unused = vv3.asFloat(); });
+    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const unused = vv3.asDouble(); });
+    EXPECT_CLIO_ASSERT_FAIL({ [[maybe_unused]] auto const unused = vv3.asFloat(); });
 }

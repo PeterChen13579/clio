@@ -1,34 +1,20 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "rpc/Errors.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
 
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
 #include <boost/json/value_from.hpp>
 #include <boost/json/value_to.hpp>
 #include <gmock/gmock.h>
+#include <rpcspec/Aliases.hpp>
+#include <rpcspec/Converters.hpp>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/FieldSpec.hpp>
+#include <rpcspec/Typed.hpp>
+#include <rpcspec/VersionedSpec.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -36,27 +22,10 @@
 
 namespace tests::common {
 
-// input data for the test handlers below
-struct TestInput {
-    std::string hello;
-    std::optional<uint32_t> limit;
-};
-
 // output data produced by the test handlers below
 struct TestOutput {
     std::string computed;
 };
-
-// must be implemented as per rpc/common/Concepts.h
-inline TestInput
-tag_invoke(boost::json::value_to_tag<TestInput>, boost::json::value const& jv)
-{
-    std::optional<uint32_t> optLimit;
-    if (jv.as_object().contains("limit"))
-        optLimit = jv.at("limit").as_int64();
-
-    return {.hello = boost::json::value_to<std::string>(jv.as_object().at("hello")), .limit = optLimit};
-}
 
 // must be implemented as per rpc/common/Concepts.h
 inline void
@@ -64,33 +33,6 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, TestOutput const
 {
     jv = {{"computed", output.computed}};
 }
-
-// example handler
-class HandlerFake {
-public:
-    using Input = TestInput;
-    using Output = TestOutput;
-    using Result = rpc::HandlerReturnType<Output>;
-
-    static rpc::RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        using namespace rpc::validation;
-
-        static auto const kRPC_SPEC = rpc::RpcSpec{
-            {"hello", Required{}, Type<std::string>{}, EqualTo{"world"}},
-            {"limit", Type<uint32_t>{}, Between<uint32_t>{0, 100}},  // optional field
-        };
-
-        return kRPC_SPEC;
-    }
-
-    static Result
-    process(Input input, [[maybe_unused]] rpc::Context const& ctx)
-    {
-        return Output{input.hello + '_' + std::to_string(input.limit.value_or(0))};
-    }
-};
 
 class NoInputHandlerFake {
 public:
@@ -101,34 +43,6 @@ public:
     process([[maybe_unused]] rpc::Context const& ctx)
     {
         return Output{"test"};
-    }
-};
-
-// example handler that returns custom error
-class FailingHandlerFake {
-public:
-    using Input = TestInput;
-    using Output = TestOutput;
-    using Result = rpc::HandlerReturnType<Output>;
-
-    static rpc::RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        using namespace rpc::validation;
-
-        static auto const kRPC_SPEC = rpc::RpcSpec{
-            {"hello", Required{}, Type<std::string>{}, EqualTo{"world"}},
-            {"limit", Type<uint32_t>{}, Between<uint32_t>{0u, 100u}},  // optional field
-        };
-
-        return kRPC_SPEC;
-    }
-
-    static Result
-    process([[maybe_unused]] Input input, [[maybe_unused]] rpc::Context const& ctx)
-    {
-        // always fail
-        return rpc::Error{rpc::Status{"Very custom error"}};
     }
 };
 
@@ -154,20 +68,72 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, InOutFake const&
     jv = {{"something", output.something}};
 }
 
-struct HandlerMock {
-    using Input = InOutFake;
-    using Output = InOutFake;
-    using Result = rpc::HandlerReturnType<Output>;
-
-    MOCK_METHOD(rpc::RpcSpecConstRef, spec, (uint32_t), (const));
-    MOCK_METHOD(Result, process, (Input, rpc::Context const&), (const));
-};
-
 struct HandlerWithoutInputMock {
     using Output = InOutFake;
     using Result = rpc::HandlerReturnType<Output>;
 
     MOCK_METHOD(Result, process, (rpc::Context const&), (const));
+};
+
+// The shared consteval spec resolves a handler's spec from its Input type via an ADL
+// `specFor` hook, so the fake Input below needs its own namespace to host that hook.
+namespace typed_fake {
+
+// input data for TypedHandlerFake
+struct TypedInput {
+    std::string hello;
+    std::optional<uint32_t> limit;
+};
+
+inline constexpr auto kInputSpec = rpc::spec::spec<TypedInput>(
+    rpc::spec::field(
+        "hello",
+        &TypedInput::hello,
+        rpc::spec::required,
+        rpc::spec::oneOf("world"),
+        rpc::spec::asString
+    ),
+    rpc::spec::field(
+        "limit",
+        &TypedInput::limit,
+        rpc::spec::between(uint32_t{0}, uint32_t{100}),
+        rpc::spec::asUint32
+    ),
+    rpc::spec::field("old_field", rpc::spec::deprecated)
+);
+
+inline constexpr auto kSpec = rpc::spec::versioned<TypedInput>(kInputSpec);
+
+[[nodiscard]] constexpr auto const&
+specFor(TypedInput const*) noexcept
+{
+    return kSpec;
+}
+
+}  // namespace typed_fake
+
+class TypedHandlerFake : public rpc::HandlerFor<typed_fake::TypedInput> {
+public:
+    using Output = TestOutput;
+    using Result = rpc::HandlerReturnType<Output>;
+
+    static Result
+    process(Input const& input, [[maybe_unused]] rpc::Context const& ctx)
+    {
+        return Output{input.hello + '_' + std::to_string(input.limit.value_or(0))};
+    }
+};
+
+class FailingTypedHandlerFake : public rpc::HandlerFor<typed_fake::TypedInput> {
+public:
+    using Output = TestOutput;
+    using Result = rpc::HandlerReturnType<Output>;
+
+    static Result
+    process([[maybe_unused]] Input const& input, [[maybe_unused]] rpc::Context const& ctx)
+    {
+        return rpc::Error{rpc::Status{"Very custom error"}};
+    }
 };
 
 }  // namespace tests::common

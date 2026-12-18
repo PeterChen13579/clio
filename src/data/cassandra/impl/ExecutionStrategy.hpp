@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendCounters.hpp"
@@ -30,10 +11,11 @@
 
 #include <boost/asio.hpp>
 #include <boost/asio/associated_executor.hpp>
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/io_service.hpp>
 #include <boost/asio/spawn.hpp>
 #include <boost/json/object.hpp>
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <atomic>
@@ -46,6 +28,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -79,37 +62,38 @@ class DefaultExecutionStrategy {
     std::condition_variable syncCv_;
 
     boost::asio::io_context ioc_;
-    std::optional<boost::asio::io_service::work> work_;
+    std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
 
     std::reference_wrapper<HandleType const> handle_;
     std::thread thread_;
 
-    typename BackendCountersType::PtrType counters_;
+    BackendCountersType::PtrType counters_;
 
 public:
-    using ResultOrErrorType = typename HandleType::ResultOrErrorType;
-    using StatementType = typename HandleType::StatementType;
-    using PreparedStatementType = typename HandleType::PreparedStatementType;
-    using FutureType = typename HandleType::FutureType;
-    using FutureWithCallbackType = typename HandleType::FutureWithCallbackType;
-    using ResultType = typename HandleType::ResultType;
+    using ResultOrErrorType = HandleType::ResultOrErrorType;
+    using StatementType = HandleType::StatementType;
+    using PreparedStatementType = HandleType::PreparedStatementType;
+    using FutureType = HandleType::FutureType;
+    using FutureWithCallbackType = HandleType::FutureWithCallbackType;
+    using ResultType = HandleType::ResultType;
     using CompletionTokenType = boost::asio::yield_context;
 
     /**
      * @param settings The settings to use
      * @param handle A handle to the cassandra database
+     * @param counters The counters used to track backend operations
      */
     DefaultExecutionStrategy(
         Settings const& settings,
         HandleType const& handle,
-        typename BackendCountersType::PtrType counters = BackendCountersType::make()
+        BackendCountersType::PtrType counters = BackendCountersType::make()
     )
         : maxWriteRequestsOutstanding_{settings.maxWriteRequestsOutstanding}
         , maxReadRequestsOutstanding_{settings.maxReadRequestsOutstanding}
         , writeBatchSize_{settings.writeBatchSize}
-        , work_{ioc_}
+        , work_{boost::asio::make_work_guard(ioc_)}
         , handle_{std::cref(handle)}
-        , thread_{[this]() { ioc_.run(); }}
+        , thread_{[this] { ioc_.run(); }}
         , counters_{std::move(counters)}
     {
         LOG(log_.info()) << "Max write requests outstanding is " << maxWriteRequestsOutstanding_
@@ -131,14 +115,14 @@ public:
     {
         LOG(log_.debug()) << "Waiting to sync all writes...";
         std::unique_lock<std::mutex> lck(syncMutex_);
-        syncCv_.wait(lck, [this]() { return finishedAllWriteRequests(); });
+        syncCv_.wait(lck, [this] { return finishedAllWriteRequests(); });
         LOG(log_.debug()) << "Sync done.";
     }
 
     /**
      * @return true if outstanding read requests allowance is exhausted; false otherwise
      */
-    bool
+    [[nodiscard]] bool
     isTooBusy() const
     {
         bool const result = numReadRequestsOutstanding_ >= maxReadRequestsOutstanding_;
@@ -188,7 +172,7 @@ public:
      *
      * @param preparedStatement Statement to prepare and execute
      * @param args Args to bind to the prepared statement
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      */
     template <typename... Args>
     void
@@ -204,7 +188,7 @@ public:
      * Retries forever with retry policy specified by @ref AsyncExecutor
      *
      * @param statement Statement to execute
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      */
     void
     write(StatementType&& statement)
@@ -224,7 +208,7 @@ public:
 
                 counters_->registerWriteFinished(startTime);
             },
-            [this]() { counters_->registerWriteRetry(); }
+            [this] { counters_->registerWriteRetry(); }
         );
     }
 
@@ -234,7 +218,7 @@ public:
      * Retries forever with retry policy specified by @ref AsyncExecutor.
      *
      * @param statements Vector of statements to execute as a batch
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      */
     void
     write(std::vector<StatementType>&& statements)
@@ -261,24 +245,26 @@ public:
                     decrementOutstandingRequestCount();
                     counters_->registerWriteFinished(startTime);
                 },
-                [this]() { counters_->registerWriteRetry(); }
+                [this] { counters_->registerWriteRetry(); }
             );
         });
     }
 
     /**
-     * @brief Non-blocking  query execution used for writing data. Contrast with write, this method does not execute
-     * the statements in a batch.
+     * @brief Non-blocking  query execution used for writing data. Contrast with write, this method
+     * does not execute the statements in a batch.
      *
      * Retries forever with retry policy specified by @ref AsyncExecutor.
      *
      * @param statements Vector of statements to execute
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      */
     void
     writeEach(std::vector<StatementType>&& statements)
     {
-        std::ranges::for_each(std::move(statements), [this](auto& statement) { this->write(std::move(statement)); });
+        std::ranges::for_each(std::move(statements), [this](auto& statement) {
+            this->write(std::move(statement));
+        });
     }
 
     /**
@@ -289,7 +275,7 @@ public:
      * @param token Completion token (yield_context)
      * @param preparedStatement Statement to prepare and execute
      * @param args Args to bind to the prepared statement
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      * @return ResultType or error wrapped in Expected
      */
     template <typename... Args>
@@ -306,7 +292,7 @@ public:
      *
      * @param token Completion token (yield_context)
      * @param statements Statements to execute in a batch
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      * @return ResultType or error wrapped in Expected
      */
     [[maybe_unused]] ResultOrErrorType
@@ -323,18 +309,20 @@ public:
             numReadRequestsOutstanding_ += numStatements;
 
             auto init = [this, &statements, &future]<typename Self>(Self& self) {
-                auto sself = std::make_shared<Self>(std::move(self));
+                auto const sself = std::make_shared<Self>(std::move(self));
 
                 future.emplace(handle_.get().asyncExecute(statements, [sself](auto&& res) mutable {
                     boost::asio::post(
                         boost::asio::get_associated_executor(*sself),
-                        [sself, res = std::forward<decltype(res)>(res)]() mutable { sself->complete(std::move(res)); }
+                        [sself, res = std::forward<decltype(res)>(res)] mutable {
+                            sself->complete(std::move(res));
+                        }
                     );
                 }));
             };
 
             auto res = boost::asio::async_compose<CompletionTokenType, void(ResultOrErrorType)>(
-                init, token, boost::asio::get_associated_executor(token)
+                std::move(init), token, boost::asio::get_associated_executor(token)
             );
             numReadRequestsOutstanding_ -= numStatements;
 
@@ -361,7 +349,7 @@ public:
      *
      * @param token Completion token (yield_context)
      * @param statement Statement to execute
-     * @throw DatabaseTimeout on timeout
+     * @throws DatabaseError on a database error
      * @return ResultType or error wrapped in Expected
      */
     [[maybe_unused]] ResultOrErrorType
@@ -376,18 +364,20 @@ public:
         while (true) {
             ++numReadRequestsOutstanding_;
             auto init = [this, &statement, &future]<typename Self>(Self& self) {
-                auto sself = std::make_shared<Self>(std::move(self));
+                auto const sself = std::make_shared<Self>(std::move(self));
 
                 future.emplace(handle_.get().asyncExecute(statement, [sself](auto&& res) mutable {
                     boost::asio::post(
                         boost::asio::get_associated_executor(*sself),
-                        [sself, res = std::forward<decltype(res)>(res)]() mutable { sself->complete(std::move(res)); }
+                        [sself, res = std::forward<decltype(res)>(res)] mutable {
+                            sself->complete(std::move(res));
+                        }
                     );
                 }));
             };
 
             auto res = boost::asio::async_compose<CompletionTokenType, void(ResultOrErrorType)>(
-                init, token, boost::asio::get_associated_executor(token)
+                std::move(init), token, boost::asio::get_associated_executor(token)
             );
             --numReadRequestsOutstanding_;
 
@@ -415,7 +405,7 @@ public:
      *
      * @param token Completion token (yield_context)
      * @param statements Statements to execute
-     * @throw DatabaseTimeout on db error
+     * @throws DatabaseError on a database error
      * @return Vector of results
      */
     std::vector<ResultType>
@@ -431,19 +421,23 @@ public:
         futures.reserve(numOutstanding);
         counters_->registerReadStarted(statements.size());
 
-        auto init = [this, &statements, &futures, &errorsCount, &numOutstanding]<typename Self>(Self& self) {
-            auto sself = std::make_shared<Self>(std::move(self));
-            auto executionHandler = [&errorsCount, &numOutstanding, sself](auto const& res) mutable {
-                if (not res)
-                    ++errorsCount;
+        auto init = [this, &statements, &futures, &errorsCount, &numOutstanding]<typename Self>(
+                        Self& self
+                    ) {
+            auto const sself = std::make_shared<Self>(std::move(self));
+            auto executionHandler =
+                [&errorsCount, &numOutstanding, sself](auto const& res) mutable {
+                    if (not res)
+                        ++errorsCount;
 
-                // when all async operations complete unblock the result
-                if (--numOutstanding == 0) {
-                    boost::asio::post(boost::asio::get_associated_executor(*sself), [sself]() mutable {
-                        sself->complete();
-                    });
-                }
-            };
+                    // when all async operations complete unblock the result
+                    if (--numOutstanding == 0) {
+                        boost::asio::post(
+                            boost::asio::get_associated_executor(*sself),
+                            [sself] mutable { sself->complete(); }
+                        );
+                    }
+                };
 
             std::transform(
                 std::cbegin(statements),
@@ -456,27 +450,32 @@ public:
         };
 
         boost::asio::async_compose<CompletionTokenType, void()>(
-            init, token, boost::asio::get_associated_executor(token)
+            std::move(init), token, boost::asio::get_associated_executor(token)
         );
         numReadRequestsOutstanding_ -= statements.size();
 
         if (errorsCount > 0) {
-            ASSERT(errorsCount <= statements.size(), "Errors number cannot exceed statements number");
+            ASSERT(
+                errorsCount <= statements.size(), "Errors number cannot exceed statements number"
+            );
             counters_->registerReadError(errorsCount);
             counters_->registerReadFinished(startTime, statements.size() - errorsCount);
-            throw DatabaseTimeout{};
+            throw DatabaseError{};
         }
         counters_->registerReadFinished(startTime, statements.size());
 
         std::vector<ResultType> results;
         results.reserve(futures.size());
 
-        // it's safe to call blocking get on futures here as we already waited for the coroutine to resume above.
+        // it's safe to call blocking get on futures here as we already waited for the coroutine to
+        // resume above.
         std::transform(
             std::make_move_iterator(std::begin(futures)),
             std::make_move_iterator(std::end(futures)),
             std::back_inserter(results),
             [](auto&& future) {
+                // Must be non-const so the result can be moved out below
+                // NOLINTNEXTLINE(misc-const-correctness)
                 auto entry = future.get();
                 auto&& res = entry.value();
                 return std::move(res);
@@ -501,7 +500,7 @@ public:
     /**
      * @brief Get statistics about the backend.
      */
-    boost::json::object
+    [[nodiscard]] boost::json::object
     stats() const
     {
         return counters_->report();
@@ -516,7 +515,7 @@ private:
             if (!canAddWriteRequest()) {
                 LOG(log_.trace()) << "Max outstanding requests reached. "
                                   << "Waiting for other requests to finish";
-                throttleCv_.wait(lck, [this]() { return canAddWriteRequest(); });
+                throttleCv_.wait(lck, [this] { return canAddWriteRequest(); });
             }
         }
         ++numWriteRequestsOutstanding_;
@@ -531,24 +530,24 @@ private:
         {
             // mutex lock required to prevent race condition around spurious
             // wakeup
-            std::lock_guard const lck(throttleMutex_);
+            std::scoped_lock const lck(throttleMutex_);
             throttleCv_.notify_one();
         }
         if (cur == 0) {
             // mutex lock required to prevent race condition around spurious
             // wakeup
-            std::lock_guard const lck(syncMutex_);
+            std::scoped_lock const lck(syncMutex_);
             syncCv_.notify_one();
         }
     }
 
-    bool
+    [[nodiscard]] bool
     canAddWriteRequest() const
     {
         return numWriteRequestsOutstanding_ < maxWriteRequestsOutstanding_;
     }
 
-    bool
+    [[nodiscard]] bool
     finishedAllWriteRequests() const
     {
         return numWriteRequestsOutstanding_ == 0;
@@ -557,11 +556,13 @@ private:
     void
     throwErrorIfNeeded(CassandraError err) const
     {
-        if (err.isTimeout())
-            throw DatabaseTimeout();
-
+        // NOTE: etl::impl::Loader and etl::impl::Extractor treat std::runtime_error as
+        // "amendment blocked", so only genuinely permanent failures may be thrown as one.
         if (err.isInvalidQuery())
             throw std::runtime_error("Invalid query");
+
+        // anything else, including unclassified codes, is transient and gets retried
+        throw DatabaseError{fmt::format("Database error [{}]: {}", err.code(), err.message())};
     }
 };
 

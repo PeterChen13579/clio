@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "etl/NetworkValidatedLedgersInterface.hpp"
@@ -34,7 +15,7 @@
 #include <boost/asio/spawn.hpp>
 #include <boost/asio/strand.hpp>
 #include <boost/beast/http/field.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <atomic>
 #include <chrono>
@@ -49,7 +30,8 @@
 namespace etl::impl {
 
 /**
- * @brief This class is used to subscribe to a source of ledger data and forward it to the subscription manager.
+ * @brief This class is used to subscribe to a source of ledger data and forward it to the
+ * subscription manager.
  * @note This class is safe to delete only if io_context is stopped.
  */
 class SubscriptionSource {
@@ -92,15 +74,14 @@ private:
 
     util::StopHelper stopHelper_;
 
-    static constexpr std::chrono::seconds kWS_TIMEOUT{30};
-    static constexpr std::chrono::seconds kRETRY_MAX_DELAY{30};
-    static constexpr std::chrono::seconds kRETRY_DELAY{1};
+    static constexpr std::chrono::seconds kWsTimeout{30};
+    static constexpr std::chrono::seconds kMaxRetryDelay{30};
+    static constexpr std::chrono::seconds kRetryDelay{1};
 
 public:
     /**
      * @brief Construct a new Subscription Source object
      *
-     * @tparam NetworkValidatedLedgersType The type of the network validated ledgers object
      * @param ioContext The io_context to use
      * @param ip The ip address of the source
      * @param wsPort The port of the source
@@ -108,7 +89,8 @@ public:
      * @param subscriptions The subscription manager object
      * @param onConnect The onConnect hook. Called when the connection is established
      * @param onDisconnect The onDisconnect hook. Called when the connection is lost
-     * @param onLedgerClosed The onLedgerClosed hook. Called when the ledger is closed if the source is forwarding
+     * @param onLedgerClosed The onLedgerClosed hook. Called when the ledger is closed if the source
+     * is forwarding
      * @param wsTimeout A timeout for websocket operations. Defaults to 30 seconds
      * @param retryDelay The retry delay. Defaults to 1 second
      */
@@ -121,8 +103,8 @@ public:
         OnConnectHook onConnect,
         OnDisconnectHook onDisconnect,
         OnLedgerClosedHook onLedgerClosed,
-        std::chrono::steady_clock::duration const wsTimeout = SubscriptionSource::kWS_TIMEOUT,
-        std::chrono::steady_clock::duration const retryDelay = SubscriptionSource::kRETRY_DELAY
+        std::chrono::steady_clock::duration const wsTimeout = SubscriptionSource::kWsTimeout,
+        std::chrono::steady_clock::duration const retryDelay = SubscriptionSource::kRetryDelay
     );
 
     /**
@@ -159,8 +141,8 @@ public:
     /**
      * @brief Set source forwarding
      *
-     * @note If forwarding is true the source will forward messages to the subscription manager. Forwarding is being
-     * reset on disconnect.
+     * @note If forwarding is true the source will forward messages to the subscription manager.
+     * Forwarding is being reset on disconnect.
      * @param isForwarding The new forwarding state
      */
     void
@@ -183,7 +165,8 @@ public:
     validatedRange() const;
 
     /**
-     * @brief Stop the source. The source will complete already scheduled operations but will not schedule new ones
+     * @brief Stop the source. The source will complete already scheduled operations but will not
+     * schedule new ones
      */
     void
     stop(boost::asio::yield_context yield);

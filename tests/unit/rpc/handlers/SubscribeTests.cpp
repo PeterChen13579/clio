@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/Types.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/RPCHelpers.hpp"
@@ -34,9 +15,11 @@
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/backends/BoostJson.hpp>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/protocol/AccountID.h>
 #include <xrpl/protocol/Indexes.h>
@@ -51,20 +34,23 @@
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
 using std::chrono::milliseconds;
 
 namespace {
 
-constexpr auto kMIN_SEQ = 10;
-constexpr auto kMAX_SEQ = 30;
-constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-constexpr auto kACCOUNT2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
-constexpr auto kPAYS20_USD_GETS10_XRP_BOOK_DIR = "43B83ADC452B85FCBADA6CAEAC5181C255A213630D58FFD455071AFD498D0000";
-constexpr auto kPAYS20_XRP_GETS10_USD_BOOK_DIR = "7B1767D41DBCE79D9585CF9D0262A5FEC45E5206FF524F8B55071AFD498D0000";
-constexpr auto kINDEX1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
-constexpr auto kINDEX2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
+constexpr auto kMinSeq = 10;
+constexpr auto kMaxSeq = 30;
+constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+constexpr auto kAccount2 = "rLEsXccBGNR3UPuPu2hUXPjziKC3qKSBun";
+constexpr auto kPayS20UsdGetS10XrpBookDir =
+    "43B83ADC452B85FCBADA6CAEAC5181C255A213630D58FFD455071AFD498D0000";
+constexpr auto kPayS20XrpGetS10UsdBookDir =
+    "7B1767D41DBCE79D9585CF9D0262A5FEC45E5206FF524F8B55071AFD498D0000";
+constexpr auto kIndex1 = "1B8590C01B0006EDFA9ED60296DD052DC5E90F99659B25014D08E1BC983515BC";
+constexpr auto kIndex2 = "E6DBAFC99223B42257915A63DFC6B0C032D4070F9A574B255AD97466726FC321";
+constexpr auto kMptIssuanceId1 = "00000001A407AF5856CCF3C42619DAA925813FC955C72983";
+constexpr auto kMptIssuanceId2 = "00000002A407AF5856CCF3C42619DAA925813FC955C72983";
 
 }  // namespace
 
@@ -95,117 +81,116 @@ generateTestValuesForParametersTest()
             .testName = "AccountsNotArray",
             .testJson = R"JSON({"accounts": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accountsNotArray"
+            .expectedErrorMessage = "accountsNotArray",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsItemNotString",
             .testJson = R"JSON({"accounts": [123]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts'sItemNotString"
+            .expectedErrorMessage = "accounts'sItemNotString",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsItemInvalidString",
             .testJson = R"JSON({"accounts": ["123"]})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts'sItemMalformed"
+            .expectedErrorMessage = "accounts'sItemMalformed",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsEmptyArray",
             .testJson = R"JSON({"accounts": []})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts malformed."
+            .expectedErrorMessage = "accounts malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsProposedNotArray",
             .testJson = R"JSON({"accounts_proposed": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts_proposedNotArray"
+            .expectedErrorMessage = "accounts_proposedNotArray",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsProposedItemNotString",
             .testJson = R"JSON({"accounts_proposed": [123]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "accounts_proposed'sItemNotString"
+            .expectedErrorMessage = "accounts_proposed'sItemNotString",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsProposedItemInvalidString",
             .testJson = R"JSON({"accounts_proposed": ["123"]})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts_proposed'sItemMalformed"
+            .expectedErrorMessage = "accounts_proposed'sItemMalformed",
         },
         SubscribeParamTestCaseBundle{
             .testName = "AccountsProposedEmptyArray",
             .testJson = R"JSON({"accounts_proposed": []})JSON",
             .expectedError = "actMalformed",
-            .expectedErrorMessage = "accounts_proposed malformed."
+            .expectedErrorMessage = "accounts_proposed malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamsNotArray",
             .testJson = R"JSON({"streams": 1})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "streamsNotArray"
+            .expectedErrorMessage = "streamsNotArray",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamNotString",
             .testJson = R"JSON({"streams": [1]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "streamNotString"
+            .expectedErrorMessage = "streamNotString",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamNotValid",
             .testJson = R"JSON({"streams": ["1"]})JSON",
             .expectedError = "malformedStream",
-            .expectedErrorMessage = "Stream malformed."
+            .expectedErrorMessage = "Stream malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamPeerStatusNotSupport",
             .testJson = R"JSON({"streams": ["peer_status"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamConsensusNotSupport",
             .testJson = R"JSON({"streams": ["consensus"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "StreamServerNotSupport",
             .testJson = R"JSON({"streams": ["server"]})JSON",
             .expectedError = "notSupported",
-            .expectedErrorMessage = "Operation not supported."
+            .expectedErrorMessage = "Operation not supported.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksNotArray",
             .testJson = R"JSON({"books": "1"})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "booksNotArray"
+            .expectedErrorMessage = "booksNotArray",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemNotObject",
             .testJson = R"JSON({"books": ["1"]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "booksItemNotObject"
+            .expectedErrorMessage = "booksItemNotObject",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemMissingTakerPays",
             .testJson = R"JSON({"books": [{"taker_gets": {"currency": "XRP"}}]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Missing field 'taker_pays'"
+            .expectedErrorMessage = "Missing field 'taker_pays'",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemMissingTakerGets",
             .testJson = R"JSON({"books": [{"taker_pays": {"currency": "XRP"}}]})JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Missing field 'taker_gets'"
+            .expectedErrorMessage = "Missing field 'taker_gets'",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsNotObject",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": "USD"
@@ -213,15 +198,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Field 'taker_gets' is not an object"
+            .expectedErrorMessage = "Field 'taker_gets' is not an object",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysNotObject",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": "USD"
@@ -229,15 +213,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "Field 'taker_pays' is not an object"
+            .expectedErrorMessage = "Field 'taker_pays' is not an object",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysMissingCurrency",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {}
@@ -245,15 +228,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsMissingCurrency",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {}
@@ -261,15 +243,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysCurrencyNotString",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -280,15 +261,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsCurrencyNotString",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -299,15 +279,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysInvalidCurrency",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -318,15 +297,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcCurMalformed",
-            .expectedErrorMessage = "Source currency is malformed."
+            .expectedErrorMessage = "Source currency is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsInvalidCurrency",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -337,15 +315,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstAmtMalformed",
-            .expectedErrorMessage = "Destination amount/currency/issuer is malformed."
+            .expectedErrorMessage = "Destination amount/currency/issuer is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysMissingIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -355,15 +332,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_pays.issuer', expected non-XRP issuer."
+            .expectedErrorMessage = "Invalid field 'taker_pays.issuer', expected non-XRP issuer.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsMissingIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -373,15 +349,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', expected non-XRP issuer."
+            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', expected non-XRP issuer.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysIssuerNotString",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -392,15 +367,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "takerPaysIssuerNotString"
+            .expectedErrorMessage = "takerPaysIssuerNotString",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsIssuerNotString",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -411,15 +385,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "taker_gets.issuer should be string"
+            .expectedErrorMessage = "taker_gets.issuer should be string",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysInvalidIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_gets":
-                        {
+                        "taker_gets": {
                             "currency": "XRP"
                         },
                         "taker_pays": {
@@ -430,15 +403,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Source issuer is malformed."
+            .expectedErrorMessage = "Source issuer is malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsInvalidIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -449,15 +421,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', bad issuer."
+            .expectedErrorMessage = "Invalid field 'taker_gets.issuer', bad issuer.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerGetsXRPHasIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "USD",
                             "issuer": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
                         },
@@ -469,15 +440,15 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "dstIsrMalformed",
-            .expectedErrorMessage = "Unneeded field 'taker_gets.issuer' for XRP currency specification."
+            .expectedErrorMessage =
+                "Unneeded field 'taker_gets.issuer' for XRP currency specification.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemTakerPaysXRPHasIssuer",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP",
                             "issuer": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
                         },
@@ -489,15 +460,15 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "srcIsrMalformed",
-            .expectedErrorMessage = "Unneeded field 'taker_pays.issuer' for XRP currency specification."
+            .expectedErrorMessage =
+                "Unneeded field 'taker_pays.issuer' for XRP currency specification.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemBadMartket",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -507,15 +478,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "badMarket",
-            .expectedErrorMessage = "badMarket"
+            .expectedErrorMessage = "No such market.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemInvalidSnapshot",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -527,15 +497,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "snapshotNotBool"
+            .expectedErrorMessage = "snapshotNotBool",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemInvalidBoth",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -547,15 +516,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "invalidParams",
-            .expectedErrorMessage = "bothNotBool"
+            .expectedErrorMessage = "bothNotBool",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemInvalidTakerNotString",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -567,15 +535,14 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "badIssuer",
-            .expectedErrorMessage = "Issuer account malformed."
+            .expectedErrorMessage = "Issuer account malformed.",
         },
         SubscribeParamTestCaseBundle{
             .testName = "BooksItemInvalidTaker",
             .testJson = R"JSON({
                 "books": [
                     {
-                        "taker_pays":
-                        {
+                        "taker_pays": {
                             "currency": "XRP"
                         },
                         "taker_gets": {
@@ -587,7 +554,32 @@ generateTestValuesForParametersTest()
                 ]
             })JSON",
             .expectedError = "badIssuer",
-            .expectedErrorMessage = "Issuer account malformed."
+            .expectedErrorMessage = "Issuer account malformed.",
+        },
+        SubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesNotArray",
+            .testJson =
+                R"JSON({"mpt_issuances": "00000001A407AF5856CCF3C42619DAA925813FC955C72983"})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        SubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesEmptyArray",
+            .testJson = R"JSON({"mpt_issuances": []})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        SubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesItemNotString",
+            .testJson = R"JSON({"mpt_issuances": [123]})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
+        },
+        SubscribeParamTestCaseBundle{
+            .testName = "MPTIssuancesItemInvalidString",
+            .testJson = R"JSON({"mpt_issuances": ["123"]})JSON",
+            .expectedError = "invalidParams",
+            .expectedErrorMessage = "Invalid parameters.",
         },
     };
 }
@@ -596,16 +588,17 @@ INSTANTIATE_TEST_CASE_P(
     RPCSubscribe,
     SubscribeParameterTest,
     ValuesIn(generateTestValuesForParametersTest()),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 TEST_P(SubscribeParameterTest, InvalidParams)
 {
     auto const testBundle = GetParam();
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
-        auto const req = json::parse(testBundle.testJson);
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
+        auto const req = boost::json::parse(testBundle.testJson);
         auto const output = handler.process(req, Context{yield});
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
@@ -617,10 +610,12 @@ TEST_P(SubscribeParameterTest, InvalidParams)
 TEST_F(RPCSubscribeHandlerTest, EmptyResponse)
 {
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
-        auto const output = handler.process(json::parse(R"JSON({})JSON"), Context{yield, session_});
+        auto const output =
+            handler.process(boost::json::parse(R"JSON({})JSON"), Context{yield, session_});
         ASSERT_TRUE(output);
         EXPECT_TRUE(output.result->as_object().empty());
     });
@@ -629,14 +624,15 @@ TEST_F(RPCSubscribeHandlerTest, EmptyResponse)
 TEST_F(RPCSubscribeHandlerTest, StreamsWithoutLedger)
 {
     // these streams don't return response
-    auto const input = json::parse(
+    auto const input = boost::json::parse(
         R"JSON({
             "streams": ["transactions_proposed", "transactions", "validations", "manifests", "book_changes"]
         })JSON"
     );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subTransactions);
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subValidation);
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subManifest);
@@ -652,7 +648,7 @@ TEST_F(RPCSubscribeHandlerTest, StreamsWithoutLedger)
 
 TEST_F(RPCSubscribeHandlerTest, StreamsLedger)
 {
-    static constexpr auto kEXPECTED_OUTPUT =
+    static constexpr auto kExpectedOutput =
         R"JSON({
             "validated_ledgers": "10-30",
             "ledger_index": 30,
@@ -663,41 +659,50 @@ TEST_F(RPCSubscribeHandlerTest, StreamsLedger)
             "reserve_inc": 2
         })JSON";
 
-    auto const input = json::parse(
+    auto const input = boost::json::parse(
         R"JSON({
             "streams": ["ledger"]
         })JSON"
     );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
 
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subLedger)
-            .WillOnce(testing::Return(boost::json::parse(kEXPECTED_OUTPUT).as_object()));
+            .WillOnce(testing::Return(boost::json::parse(kExpectedOutput).as_object()));
 
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
         ASSERT_TRUE(output);
-        EXPECT_EQ(output.result->as_object(), json::parse(kEXPECTED_OUTPUT));
+        EXPECT_EQ(output.result->as_object(), boost::json::parse(kExpectedOutput));
     });
 }
 
 TEST_F(RPCSubscribeHandlerTest, Accounts)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "accounts": ["{}", "{}", "{}"]
-        }})JSON",
-        kACCOUNT,
-        kACCOUNT2,
-        kACCOUNT2
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "accounts": ["{}", "{}", "{}"]
+            }})JSON",
+            kAccount,
+            kAccount2,
+            kAccount2
+        )
+    );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
 
-        EXPECT_CALL(*mockSubscriptionManagerPtr_, subAccount(getAccountIdWithString(kACCOUNT), session_));
-        EXPECT_CALL(*mockSubscriptionManagerPtr_, subAccount(getAccountIdWithString(kACCOUNT2), session_)).Times(2);
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_, subAccount(getAccountIdWithString(kAccount), session_)
+        );
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_, subAccount(getAccountIdWithString(kAccount2), session_)
+        )
+            .Times(2);
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
         ASSERT_TRUE(output);
@@ -707,21 +712,59 @@ TEST_F(RPCSubscribeHandlerTest, Accounts)
 
 TEST_F(RPCSubscribeHandlerTest, AccountsProposed)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "accounts_proposed": ["{}", "{}", "{}"]
-        }})JSON",
-        kACCOUNT,
-        kACCOUNT2,
-        kACCOUNT2
-    ));
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "accounts_proposed": ["{}", "{}", "{}"]
+            }})JSON",
+            kAccount,
+            kAccount2,
+            kAccount2
+        )
+    );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
 
-        EXPECT_CALL(*mockSubscriptionManagerPtr_, subProposedAccount(getAccountIdWithString(kACCOUNT), session_));
-        EXPECT_CALL(*mockSubscriptionManagerPtr_, subProposedAccount(getAccountIdWithString(kACCOUNT2), session_))
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_,
+            subProposedAccount(getAccountIdWithString(kAccount), session_)
+        );
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_,
+            subProposedAccount(getAccountIdWithString(kAccount2), session_)
+        )
             .Times(2);
+        EXPECT_CALL(*mockSession_, setApiSubversion(0));
+        auto const output = handler.process(input, Context{yield, session_});
+        ASSERT_TRUE(output);
+        EXPECT_TRUE(output.result->as_object().empty());
+    });
+}
+
+TEST_F(RPCSubscribeHandlerTest, MPTIssuances)
+{
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "mpt_issuances": ["{}", "{}"]
+            }})JSON",
+            kMptIssuanceId1,
+            kMptIssuanceId2
+        )
+    );
+    runSpawn([&, this](auto yield) {
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
+
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_, subMPTIssuance(xrpl::uint192{kMptIssuanceId1}, session_)
+        );
+        EXPECT_CALL(
+            *mockSubscriptionManagerPtr_, subMPTIssuance(xrpl::uint192{kMptIssuanceId2}, session_)
+        );
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
         ASSERT_TRUE(output);
@@ -731,28 +774,28 @@ TEST_F(RPCSubscribeHandlerTest, AccountsProposed)
 
 TEST_F(RPCSubscribeHandlerTest, JustBooks)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books":
-            [
-                {{
-                    "taker_pays":
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
                     {{
-                        "currency": "XRP"
-                    }},
-                    "taker_gets":
-                    {{
-                        "currency": "USD",
-                        "issuer": "{}"
+                        "taker_pays": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_gets": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }}
                     }}
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subBook);
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
@@ -763,29 +806,29 @@ TEST_F(RPCSubscribeHandlerTest, JustBooks)
 
 TEST_F(RPCSubscribeHandlerTest, BooksBothSet)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books":
-            [
-                {{
-                    "taker_pays":
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
                     {{
-                        "currency": "XRP"
-                    }},
-                    "taker_gets":
-                    {{
-                        "currency": "USD",
-                        "issuer": "{}"
-                    }},
-                    "both": true
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
+                        "taker_pays": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_gets": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }},
+                        "both": true
+                    }}
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subBook).Times(2);
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
@@ -796,110 +839,130 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothSet)
 
 TEST_F(RPCSubscribeHandlerTest, BooksBothSnapshotSet)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books":
-            [
-                {{
-                    "taker_gets":
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
                     {{
-                        "currency": "XRP"
-                    }},
-                    "taker_pays":
-                    {{
-                        "currency": "USD",
-                        "issuer": "{}"
-                    }},
-                    "both": true,
-                    "snapshot": true
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
-    backend_->setRange(kMIN_SEQ, kMAX_SEQ);
+                        "taker_gets": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_pays": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }},
+                        "both": true,
+                        "snapshot": true
+                    }}
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
+    backend_->setRange(kMinSeq, kMaxSeq);
 
-    auto const issuer = getAccountIdWithString(kACCOUNT);
+    auto const issuer = getAccountIdWithString(kAccount);
 
     auto const getsXRPPaysUSDBook = getBookBase(
-        rpc::parseBook(ripple::to_currency("USD"), issuer, ripple::xrpCurrency(), ripple::xrpAccount(), std::nullopt)
+        rpc::parseBook(
+            xrpl::toCurrency("USD"), issuer, xrpl::xrpCurrency(), xrpl::xrpAccount(), std::nullopt
+        )
             .value()
     );
 
     auto const reversedBook = getBookBase(
-        rpc::parseBook(ripple::xrpCurrency(), ripple::xrpAccount(), ripple::to_currency("USD"), issuer, std::nullopt)
+        rpc::parseBook(
+            xrpl::xrpCurrency(), xrpl::xrpAccount(), xrpl::toCurrency("USD"), issuer, std::nullopt
+        )
             .value()
     );
 
-    ON_CALL(*backend_, doFetchSuccessorKey(getsXRPPaysUSDBook, kMAX_SEQ, _))
-        .WillByDefault(Return(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}));
+    ON_CALL(*backend_, doFetchSuccessorKey(getsXRPPaysUSDBook, kMaxSeq, _))
+        .WillByDefault(Return(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}));
 
-    ON_CALL(*backend_, doFetchSuccessorKey(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}, kMAX_SEQ, _))
+    ON_CALL(*backend_, doFetchSuccessorKey(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}, kMaxSeq, _))
         .WillByDefault(Return(std::nullopt));
 
-    ON_CALL(*backend_, doFetchSuccessorKey(reversedBook, kMAX_SEQ, _))
-        .WillByDefault(Return(ripple::uint256{kPAYS20_XRP_GETS10_USD_BOOK_DIR}));
+    ON_CALL(*backend_, doFetchSuccessorKey(reversedBook, kMaxSeq, _))
+        .WillByDefault(Return(xrpl::uint256{kPayS20XrpGetS10UsdBookDir}));
 
     EXPECT_CALL(*backend_, doFetchSuccessorKey).Times(4);
 
     // 2 book dirs + 2 issuer global freeze + 2 transferRate + 1 owner root + 1 fee
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(8);
 
-    auto const indexes = std::vector<ripple::uint256>(10, ripple::uint256{kINDEX2});
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}, kMAX_SEQ, _))
-        .WillByDefault(Return(createOwnerDirLedgerObject(indexes, kINDEX1).getSerializer().peekData()));
+    auto const indexes = std::vector<xrpl::uint256>(10, xrpl::uint256{kIndex2});
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}, kMaxSeq, _))
+        .WillByDefault(
+            Return(createOwnerDirLedgerObject(indexes, kIndex1).getSerializer().peekData())
+        );
 
     // for reverse
-    auto const indexes2 = std::vector<ripple::uint256>(10, ripple::uint256{kINDEX1});
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAYS20_XRP_GETS10_USD_BOOK_DIR}, kMAX_SEQ, _))
-        .WillByDefault(Return(createOwnerDirLedgerObject(indexes2, kINDEX2).getSerializer().peekData()));
+    auto const indexes2 = std::vector<xrpl::uint256>(10, xrpl::uint256{kIndex1});
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPayS20XrpGetS10UsdBookDir}, kMaxSeq, _))
+        .WillByDefault(
+            Return(createOwnerDirLedgerObject(indexes2, kIndex2).getSerializer().peekData())
+        );
 
     // offer owner account root
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(getAccountIdWithString(kACCOUNT2)).key, kMAX_SEQ, _))
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT2, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
+    ON_CALL(
+        *backend_,
+        doFetchLedgerObject(
+            xrpl::keylet::account(getAccountIdWithString(kAccount2)).key, kMaxSeq, _
+        )
+    )
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount2, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
 
     // issuer account root
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key, kMAX_SEQ, _))
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
+    ON_CALL(
+        *backend_,
+        doFetchLedgerObject(xrpl::keylet::account(getAccountIdWithString(kAccount)).key, kMaxSeq, _)
+    )
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
 
     // fee
-    auto feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kMAX_SEQ, _)).WillByDefault(Return(feeBlob));
+    auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kMaxSeq, _))
+        .WillByDefault(Return(feeBlob));
 
     auto const gets10XRPPays20USDOffer = createOfferLedgerObject(
-        kACCOUNT2,
+        kAccount2,
         10,
         20,
-        ripple::to_string(ripple::xrpCurrency()),
-        ripple::to_string(ripple::to_currency("USD")),
-        toBase58(ripple::xrpAccount()),
-        kACCOUNT,
-        kPAYS20_USD_GETS10_XRP_BOOK_DIR
+        xrpl::to_string(xrpl::xrpCurrency()),
+        xrpl::to_string(xrpl::toCurrency("USD")),
+        toBase58(xrpl::xrpAccount()),
+        kAccount,
+        kPayS20UsdGetS10XrpBookDir
     );
 
     // for reverse
     // offer owner is USD issuer
     auto const gets10USDPays20XRPOffer = createOfferLedgerObject(
-        kACCOUNT,
+        kAccount,
         10,
         20,
-        ripple::to_string(ripple::to_currency("USD")),
-        ripple::to_string(ripple::xrpCurrency()),
-        kACCOUNT,
-        toBase58(ripple::xrpAccount()),
-        kPAYS20_XRP_GETS10_USD_BOOK_DIR
+        xrpl::to_string(xrpl::toCurrency("USD")),
+        xrpl::to_string(xrpl::xrpCurrency()),
+        kAccount,
+        toBase58(xrpl::xrpAccount()),
+        kPayS20XrpGetS10UsdBookDir
     );
 
     std::vector<Blob> const bbs(10, gets10XRPPays20USDOffer.getSerializer().peekData());
-    ON_CALL(*backend_, doFetchLedgerObjects(indexes, kMAX_SEQ, _)).WillByDefault(Return(bbs));
+    ON_CALL(*backend_, doFetchLedgerObjects(indexes, kMaxSeq, _)).WillByDefault(Return(bbs));
 
     // for reverse
     std::vector<Blob> const bbs2(10, gets10USDPays20XRPOffer.getSerializer().peekData());
-    ON_CALL(*backend_, doFetchLedgerObjects(indexes2, kMAX_SEQ, _)).WillByDefault(Return(bbs2));
+    ON_CALL(*backend_, doFetchLedgerObjects(indexes2, kMaxSeq, _)).WillByDefault(Return(bbs2));
 
     EXPECT_CALL(*backend_, doFetchLedgerObjects).Times(2);
 
-    static auto const kEXPECTED_OFFER = fmt::format(
+    static auto const kExpectedOffer = fmt::format(
         R"JSON({{
             "Account": "{}",
             "BookDirectory": "{}",
@@ -911,8 +974,7 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothSnapshotSet)
             "PreviousTxnLgrSeq": 0,
             "Sequence": 0,
             "TakerGets": "10",
-            "TakerPays":
-            {{
+            "TakerPays": {{
                 "currency": "USD",
                 "issuer": "{}",
                 "value": "20"
@@ -921,11 +983,11 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothSnapshotSet)
             "owner_funds": "193",
             "quality": "2"
         }})JSON",
-        kACCOUNT2,
-        kPAYS20_USD_GETS10_XRP_BOOK_DIR,
-        kACCOUNT
+        kAccount2,
+        kPayS20UsdGetS10XrpBookDir,
+        kAccount
     );
-    static auto const kEXPECTED_REVERSED_OFFER = fmt::format(
+    static auto const kExpectedReversedOffer = fmt::format(
         R"JSON({{
             "Account": "{}",
             "BookDirectory": "{}",
@@ -936,8 +998,7 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothSnapshotSet)
             "PreviousTxnID": "0000000000000000000000000000000000000000000000000000000000000000",
             "PreviousTxnLgrSeq": 0,
             "Sequence": 0,
-            "TakerGets":
-            {{
+            "TakerGets": {{
                 "currency": "USD",
                 "issuer": "{}",
                 "value": "10"
@@ -947,130 +1008,155 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothSnapshotSet)
             "owner_funds": "10",
             "quality": "2"
         }})JSON",
-        kACCOUNT,
-        kPAYS20_XRP_GETS10_USD_BOOK_DIR,
-        kACCOUNT
+        kAccount,
+        kPayS20XrpGetS10UsdBookDir,
+        kAccount
     );
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subBook).Times(2);
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
         ASSERT_TRUE(output);
         EXPECT_EQ(output.result->as_object().at("bids").as_array().size(), 10);
         EXPECT_EQ(output.result->as_object().at("asks").as_array().size(), 10);
-        EXPECT_EQ(output.result->as_object().at("bids").as_array()[0].as_object(), json::parse(kEXPECTED_OFFER));
         EXPECT_EQ(
-            output.result->as_object().at("asks").as_array()[0].as_object(), json::parse(kEXPECTED_REVERSED_OFFER)
+            output.result->as_object().at("bids").as_array()[0].as_object(),
+            boost::json::parse(kExpectedOffer)
+        );
+        EXPECT_EQ(
+            output.result->as_object().at("asks").as_array()[0].as_object(),
+            boost::json::parse(kExpectedReversedOffer)
         );
     });
 }
 
 TEST_F(RPCSubscribeHandlerTest, BooksBothUnsetSnapshotSet)
 {
-    auto const input = json::parse(fmt::format(
-        R"JSON({{
-            "books":
-            [
-                {{
-                    "taker_gets":
+    auto const input = boost::json::parse(
+        fmt::format(
+            R"JSON({{
+                "books": [
                     {{
-                        "currency": "XRP"
-                    }},
-                    "taker_pays":
-                    {{
-                        "currency": "USD",
-                        "issuer": "{}"
-                    }},
-                    "snapshot": true
-                }}
-            ]
-        }})JSON",
-        kACCOUNT
-    ));
-    backend_->setRange(kMIN_SEQ, kMAX_SEQ);
+                        "taker_gets": {{
+                            "currency": "XRP"
+                        }},
+                        "taker_pays": {{
+                            "currency": "USD",
+                            "issuer": "{}"
+                        }},
+                        "snapshot": true
+                    }}
+                ]
+            }})JSON",
+            kAccount
+        )
+    );
+    backend_->setRange(kMinSeq, kMaxSeq);
 
-    auto const issuer = getAccountIdWithString(kACCOUNT);
+    auto const issuer = getAccountIdWithString(kAccount);
 
     auto const getsXRPPaysUSDBook = getBookBase(
-        rpc::parseBook(ripple::to_currency("USD"), issuer, ripple::xrpCurrency(), ripple::xrpAccount(), std::nullopt)
+        rpc::parseBook(
+            xrpl::toCurrency("USD"), issuer, xrpl::xrpCurrency(), xrpl::xrpAccount(), std::nullopt
+        )
             .value()
     );
 
     auto const reversedBook = getBookBase(
-        rpc::parseBook(ripple::xrpCurrency(), ripple::xrpAccount(), ripple::to_currency("USD"), issuer, std::nullopt)
+        rpc::parseBook(
+            xrpl::xrpCurrency(), xrpl::xrpAccount(), xrpl::toCurrency("USD"), issuer, std::nullopt
+        )
             .value()
     );
 
-    ON_CALL(*backend_, doFetchSuccessorKey(getsXRPPaysUSDBook, kMAX_SEQ, _))
-        .WillByDefault(Return(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}));
+    ON_CALL(*backend_, doFetchSuccessorKey(getsXRPPaysUSDBook, kMaxSeq, _))
+        .WillByDefault(Return(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}));
 
-    ON_CALL(*backend_, doFetchSuccessorKey(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}, kMAX_SEQ, _))
+    ON_CALL(*backend_, doFetchSuccessorKey(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}, kMaxSeq, _))
         .WillByDefault(Return(std::nullopt));
 
-    ON_CALL(*backend_, doFetchSuccessorKey(reversedBook, kMAX_SEQ, _))
-        .WillByDefault(Return(ripple::uint256{kPAYS20_XRP_GETS10_USD_BOOK_DIR}));
+    ON_CALL(*backend_, doFetchSuccessorKey(reversedBook, kMaxSeq, _))
+        .WillByDefault(Return(xrpl::uint256{kPayS20XrpGetS10UsdBookDir}));
 
     EXPECT_CALL(*backend_, doFetchSuccessorKey).Times(2);
 
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(5);
 
-    auto const indexes = std::vector<ripple::uint256>(10, ripple::uint256{kINDEX2});
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAYS20_USD_GETS10_XRP_BOOK_DIR}, kMAX_SEQ, _))
-        .WillByDefault(Return(createOwnerDirLedgerObject(indexes, kINDEX1).getSerializer().peekData()));
+    auto const indexes = std::vector<xrpl::uint256>(10, xrpl::uint256{kIndex2});
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPayS20UsdGetS10XrpBookDir}, kMaxSeq, _))
+        .WillByDefault(
+            Return(createOwnerDirLedgerObject(indexes, kIndex1).getSerializer().peekData())
+        );
 
     // for reverse
-    auto const indexes2 = std::vector<ripple::uint256>(10, ripple::uint256{kINDEX1});
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::uint256{kPAYS20_XRP_GETS10_USD_BOOK_DIR}, kMAX_SEQ, _))
-        .WillByDefault(Return(createOwnerDirLedgerObject(indexes2, kINDEX2).getSerializer().peekData()));
+    auto const indexes2 = std::vector<xrpl::uint256>(10, xrpl::uint256{kIndex1});
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::uint256{kPayS20XrpGetS10UsdBookDir}, kMaxSeq, _))
+        .WillByDefault(
+            Return(createOwnerDirLedgerObject(indexes2, kIndex2).getSerializer().peekData())
+        );
 
     // offer owner account root
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(getAccountIdWithString(kACCOUNT2)).key, kMAX_SEQ, _))
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT2, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
+    ON_CALL(
+        *backend_,
+        doFetchLedgerObject(
+            xrpl::keylet::account(getAccountIdWithString(kAccount2)).key, kMaxSeq, _
+        )
+    )
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount2, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
 
     // issuer account root
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::account(getAccountIdWithString(kACCOUNT)).key, kMAX_SEQ, _))
-        .WillByDefault(Return(createAccountRootObject(kACCOUNT, 0, 2, 200, 2, kINDEX1, 2).getSerializer().peekData()));
+    ON_CALL(
+        *backend_,
+        doFetchLedgerObject(xrpl::keylet::account(getAccountIdWithString(kAccount)).key, kMaxSeq, _)
+    )
+        .WillByDefault(Return(
+            createAccountRootObject(kAccount, 0, 2, 200, 2, kIndex1, 2).getSerializer().peekData()
+        ));
 
     // fee
-    auto feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
-    ON_CALL(*backend_, doFetchLedgerObject(ripple::keylet::fees().key, kMAX_SEQ, _)).WillByDefault(Return(feeBlob));
+    auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
+    ON_CALL(*backend_, doFetchLedgerObject(xrpl::keylet::feeSettings().key, kMaxSeq, _))
+        .WillByDefault(Return(feeBlob));
 
     auto const gets10XRPPays20USDOffer = createOfferLedgerObject(
-        kACCOUNT2,
+        kAccount2,
         10,
         20,
-        ripple::to_string(ripple::xrpCurrency()),
-        ripple::to_string(ripple::to_currency("USD")),
-        toBase58(ripple::xrpAccount()),
-        kACCOUNT,
-        kPAYS20_USD_GETS10_XRP_BOOK_DIR
+        xrpl::to_string(xrpl::xrpCurrency()),
+        xrpl::to_string(xrpl::toCurrency("USD")),
+        toBase58(xrpl::xrpAccount()),
+        kAccount,
+        kPayS20UsdGetS10XrpBookDir
     );
 
     // for reverse
     // offer owner is USD issuer
     auto const gets10USDPays20XRPOffer = createOfferLedgerObject(
-        kACCOUNT,
+        kAccount,
         10,
         20,
-        ripple::to_string(ripple::to_currency("USD")),
-        ripple::to_string(ripple::xrpCurrency()),
-        kACCOUNT,
-        toBase58(ripple::xrpAccount()),
-        kPAYS20_XRP_GETS10_USD_BOOK_DIR
+        xrpl::to_string(xrpl::toCurrency("USD")),
+        xrpl::to_string(xrpl::xrpCurrency()),
+        kAccount,
+        toBase58(xrpl::xrpAccount()),
+        kPayS20XrpGetS10UsdBookDir
     );
 
     std::vector<Blob> const bbs(10, gets10XRPPays20USDOffer.getSerializer().peekData());
-    ON_CALL(*backend_, doFetchLedgerObjects(indexes, kMAX_SEQ, _)).WillByDefault(Return(bbs));
+    ON_CALL(*backend_, doFetchLedgerObjects(indexes, kMaxSeq, _)).WillByDefault(Return(bbs));
 
     // for reverse
     std::vector<Blob> const bbs2(10, gets10USDPays20XRPOffer.getSerializer().peekData());
-    ON_CALL(*backend_, doFetchLedgerObjects(indexes2, kMAX_SEQ, _)).WillByDefault(Return(bbs2));
+    ON_CALL(*backend_, doFetchLedgerObjects(indexes2, kMaxSeq, _)).WillByDefault(Return(bbs2));
 
     EXPECT_CALL(*backend_, doFetchLedgerObjects);
 
-    static auto const kEXPECTED_OFFER = fmt::format(
+    static auto const kExpectedOffer = fmt::format(
         R"JSON({{
             "Account": "{}",
             "BookDirectory": "{}",
@@ -1082,8 +1168,7 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothUnsetSnapshotSet)
             "PreviousTxnLgrSeq": 0,
             "Sequence": 0,
             "TakerGets": "10",
-            "TakerPays":
-            {{
+            "TakerPays": {{
                 "currency": "USD",
                 "issuer": "{}",
                 "value": "20"
@@ -1092,38 +1177,44 @@ TEST_F(RPCSubscribeHandlerTest, BooksBothUnsetSnapshotSet)
             "owner_funds": "193",
             "quality": "2"
         }})JSON",
-        kACCOUNT2,
-        kPAYS20_USD_GETS10_XRP_BOOK_DIR,
-        kACCOUNT
+        kAccount2,
+        kPayS20UsdGetS10XrpBookDir,
+        kAccount
     );
 
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subBook);
         EXPECT_CALL(*mockSession_, setApiSubversion(0));
         auto const output = handler.process(input, Context{yield, session_});
         ASSERT_TRUE(output);
         EXPECT_EQ(output.result->as_object().at("offers").as_array().size(), 10);
-        EXPECT_EQ(output.result->as_object().at("offers").as_array()[0].as_object(), json::parse(kEXPECTED_OFFER));
+        EXPECT_EQ(
+            output.result->as_object().at("offers").as_array()[0].as_object(),
+            boost::json::parse(kExpectedOffer)
+        );
     });
 }
 
 TEST_F(RPCSubscribeHandlerTest, APIVersion)
 {
-    auto const input = json::parse(
+    auto const input = boost::json::parse(
         R"JSON({
             "streams": ["transactions_proposed"]
         })JSON"
     );
     auto const apiVersion = 2;
     runSpawn([&, this](auto yield) {
-        auto const handler =
-            AnyHandler{SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}};
+        auto const handler = AnyHandler{
+            SubscribeHandler{backend_, mockAmendmentCenterPtr_, mockSubscriptionManagerPtr_}
+        };
         EXPECT_CALL(*mockSubscriptionManagerPtr_, subProposedTransactions);
         EXPECT_CALL(*mockSession_, setApiSubversion(apiVersion));
-        auto const output =
-            handler.process(input, Context{.yield = yield, .session = session_, .apiVersion = apiVersion});
+        auto const output = handler.process(
+            input, Context{.yield = yield, .session = session_, .apiVersion = apiVersion}
+        );
         ASSERT_TRUE(output);
         // EXPECT_EQ(session_->apiSubVersion, apiVersion);
     });
@@ -1132,16 +1223,16 @@ TEST_F(RPCSubscribeHandlerTest, APIVersion)
 TEST(RPCSubscribeHandlerSpecTest, DeprecatedFields)
 {
     boost::json::value const json{
-        {"streams", kACCOUNT},
+        {"streams", kAccount},
         {"accounts", {123}},
         {"accounts_proposed", "abc"},
         {"books", "1"},
         {"user", "some"},
         {"password", "secret"},
-        {"rt_accounts", true}
+        {"rt_accounts", true},
     };
     auto const spec = SubscribeHandler::spec(2);
-    auto const warnings = spec.check(json);
+    auto const warnings = rpc::spec::toJsonArray(spec.check(json));
     ASSERT_EQ(warnings.size(), 1);
     auto const& warning = warnings[0];
     ASSERT_TRUE(warning.is_object());
@@ -1151,6 +1242,7 @@ TEST(RPCSubscribeHandlerSpecTest, DeprecatedFields)
     EXPECT_EQ(obj.at("id").as_int64(), static_cast<int64_t>(WarningCode::WarnRpcDeprecated));
     auto const& message = obj.at("message").as_string();
     for (auto const& field : {"user", "password", "rt_accounts"}) {
-        EXPECT_NE(message.find(fmt::format("Field '{}' is deprecated", field)), std::string::npos) << message;
+        EXPECT_NE(message.find(fmt::format("Field '{}' is deprecated", field)), std::string::npos)
+            << message;
     }
 }

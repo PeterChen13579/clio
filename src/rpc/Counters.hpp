@@ -1,31 +1,14 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "rpc/WorkQueue.hpp"
 #include "util/prometheus/Counter.hpp"
+#include "util/prometheus/Histogram.hpp"
 
 #include <boost/json.hpp>
 #include <boost/json/object.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -66,7 +49,10 @@ class Counters {
     CounterType unknownCommandCounter_;
     CounterType internalErrorCounter_;
 
-    std::reference_wrapper<WorkQueue const> workQueue_;
+    std::reference_wrapper<util::prometheus::HistogramInt> ledgerAgeLedgersHistogram_;
+    CounterType ledgerHashRequestsCounter_;
+
+    std::reference_wrapper<Reportable const> workQueue_;
     std::chrono::time_point<std::chrono::system_clock> startupTime_;
 
 public:
@@ -75,7 +61,7 @@ public:
      *
      * @param wq The work queue to operate on
      */
-    Counters(WorkQueue const& wq);
+    Counters(Reportable const& wq);
 
     /**
      * @brief A factory function that creates a new counters instance.
@@ -130,31 +116,54 @@ public:
     void
     rpcFailedToForward(std::string const& method);
 
-    /** @brief Increments the global too busy counter. */
+    /**
+     * @brief Increments the global too busy counter.
+     */
     void
     onTooBusy();
 
-    /** @brief Increments the global not ready counter. */
+    /**
+     * @brief Increments the global not ready counter.
+     */
     void
     onNotReady();
 
-    /** @brief Increments the global bad syntax counter. */
+    /**
+     * @brief Increments the global bad syntax counter.
+     */
     void
     onBadSyntax();
 
-    /** @brief Increments the global unknown command/method counter. */
+    /**
+     * @brief Increments the global unknown command/method counter.
+     */
     void
     onUnknownCommand();
 
-    /** @brief Increments the global internal error counter. */
+    /**
+     * @brief Increments the global internal error counter.
+     */
     void
     onInternalError();
 
-    /** @return Uptime of this instance in seconds. */
+    /**
+     * @brief Records ledger request metrics based on the ledger parameter in the request.
+     *
+     * @param params The request parameters containing ledger information
+     * @param currentLedgerSequence The current ledger sequence number
+     */
+    void
+    recordLedgerRequest(boost::json::object const& params, std::uint32_t currentLedgerSequence);
+
+    /**
+     * @return Uptime of this instance in seconds.
+     */
     std::chrono::seconds
     uptime() const;
 
-    /** @return A JSON report with current state of all counters for every method. */
+    /**
+     * @return A JSON report with current state of all counters for every method.
+     */
     boost::json::object
     report() const;
 };

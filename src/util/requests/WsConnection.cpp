@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/requests/WsConnection.hpp"
 
 #include "util/log/Logger.hpp"
@@ -34,7 +15,6 @@
 #include <boost/beast/core/stream_traits.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <boost/beast/websocket/stream_base.hpp>
-#include <fmt/core.h>
 #include <fmt/format.h>
 #include <openssl/err.h>
 #include <openssl/tls1.h>
@@ -67,7 +47,11 @@ WsConnectionBuilder::addHeader(HttpHeader header)
 WsConnectionBuilder&
 WsConnectionBuilder::addHeaders(std::vector<HttpHeader> headers)
 {
-    headers_.insert(headers_.end(), std::make_move_iterator(headers.begin()), std::make_move_iterator(headers.end()));
+    headers_.insert(
+        headers_.end(),
+        std::make_move_iterator(headers.begin()),
+        std::make_move_iterator(headers.end())
+    );
     return *this;
 }
 
@@ -96,18 +80,18 @@ std::expected<WsConnectionPtr, RequestError>
 WsConnectionBuilder::sslConnect(asio::yield_context yield) const
 {
     auto streamData = impl::SslWsStreamData::create(yield);
-    if (not streamData.has_value())
-        return std::unexpected{std::move(streamData).error()};
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wold-style-cast"
-    if (!SSL_set_tlsext_host_name(streamData->stream.next_layer().native_handle(), host_.c_str())) {
+    if (!SSL_set_tlsext_host_name(streamData.stream.next_layer().native_handle(), host_.c_str())) {
 #pragma GCC diagnostic pop
         beast::error_code errorCode;
-        errorCode.assign(static_cast<int>(::ERR_get_error()), beast::net::error::get_ssl_category());
+        errorCode.assign(
+            static_cast<int>(::ERR_get_error()), beast::net::error::get_ssl_category()
+        );
         return std::unexpected{RequestError{"SSL setup failed", errorCode}};
     }
-    return connectImpl(std::move(streamData).value(), yield);
+    return connectImpl(std::move(streamData), yield);
 }
 
 std::expected<WsConnectionPtr, RequestError>
@@ -141,7 +125,7 @@ template <typename StreamDataType>
 std::expected<WsConnectionPtr, RequestError>
 WsConnectionBuilder::connectImpl(StreamDataType&& streamData, asio::yield_context yield) const
 {
-    auto context = asio::get_associated_executor(yield);
+    auto const context = asio::get_associated_executor(yield);
     beast::error_code errorCode;
 
     asio::ip::tcp::resolver resolver(context);
@@ -152,18 +136,19 @@ WsConnectionBuilder::connectImpl(StreamDataType&& streamData, asio::yield_contex
     auto& ws = streamData.stream;
 
     beast::get_lowest_layer(ws).expires_after(connectionTimeout_);
-    auto endpoint = beast::get_lowest_layer(ws).async_connect(results, yield[errorCode]);
+    auto const endpoint = beast::get_lowest_layer(ws).async_connect(results, yield[errorCode]);
     if (errorCode)
         return std::unexpected{RequestError{"Connect error", errorCode}};
 
-    if constexpr (StreamDataType::kSSL_ENABLED) {
+    if constexpr (StreamDataType::kSslEnabled) {
         beast::get_lowest_layer(ws).expires_after(connectionTimeout_);
         ws.next_layer().async_handshake(asio::ssl::stream_base::client, yield[errorCode]);
         if (errorCode)
             return std::unexpected{RequestError{"SSL handshake error", errorCode}};
     }
 
-    // Turn off the timeout on the tcp_stream, because the websocket stream has its own timeout system
+    // Turn off the timeout on the tcp_stream, because the websocket stream has its own timeout
+    // system
     beast::get_lowest_layer(ws).expires_never();
 
     auto wsTimeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
@@ -179,7 +164,7 @@ WsConnectionBuilder::connectImpl(StreamDataType&& streamData, asio::yield_contex
     if (errorCode)
         return std::unexpected{RequestError{"Handshake error", errorCode}};
 
-    if constexpr (StreamDataType::kSSL_ENABLED) {
+    if constexpr (StreamDataType::kSslEnabled) {
         return std::make_unique<impl::SslWsConnection>(std::move(ws));
     } else {
         return std::make_unique<impl::PlainWsConnection>(std::move(ws));

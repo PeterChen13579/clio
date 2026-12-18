@@ -1,23 +1,5 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/AsioContextTestFixture.hpp"
+#include "util/Spawn.hpp"
 #include "util/TestWsServer.hpp"
 #include "util/requests/Types.hpp"
 #include "util/requests/WsConnection.hpp"
@@ -51,7 +33,7 @@ struct WsConnectionTestsBase : SyncAsioContextTest {
     T
     unwrap(std::expected<T, E> expected)
     {
-        [&]() { ASSERT_TRUE(expected.has_value()) << expected.error().message(); }();
+        [&] { ASSERT_TRUE(expected.has_value()) << expected.error().message(); }();
         return std::move(expected).value();
     }
 };
@@ -62,10 +44,11 @@ struct WsConnectionTestBundle {
     std::optional<std::string> target;
 };
 
-struct WsConnectionTests : WsConnectionTestsBase, testing::WithParamInterface<WsConnectionTestBundle> {
+struct WsConnectionTests : WsConnectionTestsBase,
+                           testing::WithParamInterface<WsConnectionTestBundle> {
     WsConnectionTests()
     {
-        [this]() { ASSERT_EQ(clientMessages.size(), serverMessages.size()); }();
+        [this] { ASSERT_EQ(clientMessages.size(), serverMessages.size()); }();
     }
     std::vector<std::string> const clientMessages{"hello", "world"};
 
@@ -96,11 +79,11 @@ TEST_P(WsConnectionTests, SendAndReceive)
     }
     builder.addHeaders(GetParam().headers);
 
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
 
         for (size_t i = 0; i < clientMessages.size(); ++i) {
-            auto message = serverConnection.receive(yield);
+            auto const message = serverConnection.receive(yield);
             EXPECT_EQ(clientMessages.at(i), message);
 
             auto error = serverConnection.send(serverMessages.at(i), yield);
@@ -127,8 +110,9 @@ TEST_P(WsConnectionTests, SendAndReceive)
 TEST_F(WsConnectionTests, ReadTimeout)
 {
     TestWsConnectionPtr serverConnection;
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
-        serverConnection = std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
+    util::spawn(ctx_, [&](asio::yield_context yield) {
+        serverConnection =
+            std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
     });
 
     runSpawn([&](asio::yield_context yield) {
@@ -142,7 +126,7 @@ TEST_F(WsConnectionTests, ReadTimeout)
 
 TEST_F(WsConnectionTests, ReadWithTimeoutWorksFine)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
         auto maybeError = serverConnection.send("hello", yield);
         EXPECT_FALSE(maybeError.has_value()) << *maybeError;
@@ -159,8 +143,9 @@ TEST_F(WsConnectionTests, ReadWithTimeoutWorksFine)
 TEST_F(WsConnectionTests, WriteTimeout)
 {
     TestWsConnectionPtr serverConnection;
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
-        serverConnection = std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
+    util::spawn(ctx_, [&](asio::yield_context yield) {
+        serverConnection =
+            std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
     });
 
     runSpawn([&](asio::yield_context yield) {
@@ -169,19 +154,51 @@ TEST_F(WsConnectionTests, WriteTimeout)
 
         // Write is success even if the other side is not reading.
         // It seems we need to fill some socket buffer before the timeout occurs.
-        while (not error.has_value()) {
-            error = connection->write("hello", yield, std::chrono::milliseconds{1});
+        size_t counter = 0;
+        while (not error.has_value() and counter < 100) {
+            error =
+                connection->write(std::string(100'000, 'a'), yield, std::chrono::milliseconds{1});
+            ++counter;
         }
+        EXPECT_LT(counter, 100);
         ASSERT_TRUE(error.has_value());
         EXPECT_EQ(error->errorCode().value().value(), asio::error::timed_out);
     });
 }
 
+TEST_F(WsConnectionTests, WriteTimeoutBetweenSocketWritesIsNotLost)
+{
+    // A message is sent as many socket writes, and a timeout firing in between them used to be
+    // lost, hanging the write. Different timeouts make it more likely to fire there.
+    TestWsConnectionPtr serverConnection;
+
+    runSpawn([&](asio::yield_context yield) {
+        for (auto timeout = std::chrono::microseconds{50}; timeout < std::chrono::milliseconds{3};
+             timeout += std::chrono::microseconds{25}) {
+            // Replaces (and closes) the previous connection, so only one keeps unread data
+            util::spawn(ctx_, [&](asio::yield_context yield) {
+                serverConnection =
+                    std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
+            });
+
+            auto connection = unwrap(builder.plainConnect(yield));
+            std::optional<RequestError> error;
+            size_t counter = 0;
+            while (not error.has_value() and counter < 100) {
+                error = connection->write(std::string(100'000, 'a'), yield, timeout);
+                ++counter;
+            }
+            ASSERT_TRUE(error.has_value()) << "timeout: " << timeout.count() << "us";
+            EXPECT_EQ(error->errorCode().value().value(), asio::error::timed_out);
+        }
+    });
+}
+
 TEST_F(WsConnectionTests, WriteWithTimeoutWorksFine)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
-        auto message = serverConnection.receive(yield);
+        auto const message = serverConnection.receive(yield);
         ASSERT_TRUE(message.has_value());
         EXPECT_EQ(message, "hello");
     });
@@ -195,13 +212,13 @@ TEST_F(WsConnectionTests, WriteWithTimeoutWorksFine)
 
 TEST_F(WsConnectionTests, TrySslUsePlain)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         // Client attempts to establish SSL connection first which will fail
-        auto failedConnection = server.acceptConnection(yield);
+        auto const failedConnection = server.acceptConnection(yield);
         EXPECT_FALSE(failedConnection.has_value());
 
         auto serverConnection = unwrap(server.acceptConnection(yield));
-        auto message = serverConnection.receive(yield);
+        auto const message = serverConnection.receive(yield);
         EXPECT_EQ(message, "hello");
 
         auto error = serverConnection.send("goodbye", yield);
@@ -239,41 +256,44 @@ TEST_F(WsConnectionTests, ResolveError)
     runSpawn([&](asio::yield_context yield) {
         auto connection = builder.plainConnect(yield);
         ASSERT_FALSE(connection.has_value());
-        EXPECT_TRUE(connection.error().message().starts_with("Resolve error")) << connection.error().message();
+        EXPECT_TRUE(connection.error().message().starts_with("Resolve error"))
+            << connection.error().message();
     });
 }
 
 TEST_F(WsConnectionTests, WsHandshakeError)
 {
     builder.setConnectionTimeout(std::chrono::milliseconds{1});
-    asio::spawn(ctx_, [&](asio::yield_context yield) { server.acceptConnectionAndDropIt(yield); });
+    util::spawn(ctx_, [&](asio::yield_context yield) { server.acceptConnectionAndDropIt(yield); });
     runSpawn([&](asio::yield_context yield) {
         auto connection = builder.plainConnect(yield);
         ASSERT_FALSE(connection.has_value());
-        EXPECT_TRUE(connection.error().message().starts_with("Handshake error")) << connection.error().message();
+        EXPECT_TRUE(connection.error().message().starts_with("Handshake error"))
+            << connection.error().message();
     });
 }
 
 TEST_F(WsConnectionTests, WsHandshakeTimeout)
 {
     builder.setWsHandshakeTimeout(std::chrono::milliseconds{1});
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
-        auto socket = server.acceptConnectionWithoutHandshake(yield);
+    util::spawn(ctx_, [&](asio::yield_context yield) {
+        auto const socket = server.acceptConnectionWithoutHandshake(yield);
         std::this_thread::sleep_for(std::chrono::milliseconds{10});
     });
     runSpawn([&](asio::yield_context yield) {
         auto connection = builder.plainConnect(yield);
         ASSERT_FALSE(connection.has_value());
-        EXPECT_TRUE(connection.error().message().starts_with("Handshake error")) << connection.error().message();
+        EXPECT_TRUE(connection.error().message().starts_with("Handshake error"))
+            << connection.error().message();
     });
 }
 
 TEST_F(WsConnectionTests, CloseConnection)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
 
-        auto message = serverConnection.receive(yield);
+        auto const message = serverConnection.receive(yield);
         EXPECT_EQ(std::nullopt, message);
     });
 
@@ -288,14 +308,15 @@ TEST_F(WsConnectionTests, CloseConnection)
 TEST_F(WsConnectionTests, CloseConnectionTimeout)
 {
     TestWsConnectionPtr const serverConnection;
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
-        auto serverConnection = std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
+    util::spawn(ctx_, [&](asio::yield_context yield) {
+        auto const serverConnection =
+            std::make_unique<TestWsConnection>(unwrap(server.acceptConnection(yield)));
     });
 
     runSpawn([&](asio::yield_context yield) {
         auto connection = unwrap(builder.plainConnect(yield));
 
-        auto error = connection->close(yield, std::chrono::milliseconds{1});
+        auto const error = connection->close(yield, std::chrono::milliseconds{1});
         EXPECT_TRUE(error.has_value());
     });
 }
@@ -303,7 +324,7 @@ TEST_F(WsConnectionTests, CloseConnectionTimeout)
 TEST_F(WsConnectionTests, MultipleConnections)
 {
     for (size_t i = 0; i < 2; ++i) {
-        asio::spawn(ctx_, [&](asio::yield_context yield) {
+        util::spawn(ctx_, [&](asio::yield_context yield) {
             auto serverConnection = unwrap(server.acceptConnection(yield));
             auto message = serverConnection.receive(yield);
 
@@ -323,19 +344,23 @@ TEST_F(WsConnectionTests, MultipleConnections)
 
 TEST_F(WsConnectionTests, RespondsToPing)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
 
-        testing::StrictMock<testing::MockFunction<void(boost::beast::websocket::frame_type, std::string_view)>>
+        testing::StrictMock<
+            testing::MockFunction<void(boost::beast::websocket::frame_type, std::string_view)>>
             controlFrameCallback;
         serverConnection.setControlFrameCallback(controlFrameCallback.AsStdFunction());
-        EXPECT_CALL(controlFrameCallback, Call(boost::beast::websocket::frame_type::pong, testing::_)).WillOnce([&]() {
-            serverConnection.resetControlFrameCallback();
-            asio::spawn(ctx_, [&](asio::yield_context yield) {
-                auto maybeError = serverConnection.send("got pong", yield);
-                ASSERT_FALSE(maybeError.has_value()) << *maybeError;
+        EXPECT_CALL(
+            controlFrameCallback, Call(boost::beast::websocket::frame_type::pong, testing::_)
+        )
+            .WillOnce([&] {
+                serverConnection.resetControlFrameCallback();
+                util::spawn(ctx_, [&](asio::yield_context yield) {
+                    auto maybeError = serverConnection.send("got pong", yield);
+                    ASSERT_FALSE(maybeError.has_value()) << *maybeError;
+                });
             });
-        });
 
         serverConnection.sendPing({}, yield);
         auto message = serverConnection.receive(yield);
@@ -357,7 +382,8 @@ TEST_F(WsConnectionTests, RespondsToPing)
 
 enum class WsConnectionErrorTestsBundle : int { Read = 1, Write = 2 };
 
-struct WsConnectionErrorTests : WsConnectionTestsBase, testing::WithParamInterface<WsConnectionErrorTestsBundle> {};
+struct WsConnectionErrorTests : WsConnectionTestsBase,
+                                testing::WithParamInterface<WsConnectionErrorTestsBundle> {};
 
 INSTANTIATE_TEST_SUITE_P(
     WsConnectionErrorTestsGroup,
@@ -376,7 +402,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_P(WsConnectionErrorTests, ReadWriteError)
 {
-    asio::spawn(ctx_, [&](asio::yield_context yield) {
+    util::spawn(ctx_, [&](asio::yield_context yield) {
         auto serverConnection = unwrap(server.acceptConnection(yield));
 
         auto error = serverConnection.close(yield);

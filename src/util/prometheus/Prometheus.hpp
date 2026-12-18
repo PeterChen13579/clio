@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/log/Logger.hpp"
@@ -66,7 +47,11 @@ public:
      * @return The bool object
      */
     virtual Bool
-    boolMetric(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) = 0;
+    boolMetric(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) = 0;
 
     /**
      * @brief Get an integer based counter metric. It will be created if it doesn't exist
@@ -77,7 +62,11 @@ public:
      * @return A reference to the counter object
      */
     virtual CounterInt&
-    counterInt(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) = 0;
+    counterInt(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) = 0;
 
     /**
      * @brief Get a double based counter metric. It will be created if it doesn't exist
@@ -88,7 +77,11 @@ public:
      * @return A reference to the counter object
      */
     virtual CounterDouble&
-    counterDouble(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) = 0;
+    counterDouble(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) = 0;
 
     /**
      * @brief Get an integer based gauge metric. It will be created if it doesn't exist
@@ -99,7 +92,11 @@ public:
      * @return A reference to the gauge object
      */
     virtual GaugeInt&
-    gaugeInt(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) = 0;
+    gaugeInt(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) = 0;
 
     /**
      * @brief Get a double based gauge metric. It will be created if it doesn't exist
@@ -110,7 +107,11 @@ public:
      * @return A reference to the gauge object
      */
     virtual GaugeDouble&
-    gaugeDouble(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) = 0;
+    gaugeDouble(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) = 0;
 
     /**
      * @brief Get an integer based histogram metric. It will be created if it doesn't exist
@@ -159,7 +160,7 @@ public:
      *
      * @return true if prometheus is enabled
      */
-    bool
+    [[nodiscard]] bool
     isEnabled() const
     {
         return isEnabled_;
@@ -170,7 +171,7 @@ public:
      *
      * @return true if the reply should be compressed
      */
-    bool
+    [[nodiscard]] bool
     compressReplyEnabled() const
     {
         return compressReplyEnabled_;
@@ -190,21 +191,74 @@ class PrometheusImpl : public PrometheusInterface {
 public:
     using PrometheusInterface::PrometheusInterface;
 
+    /**
+     * @brief Get a bool based metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param description The description of the metric
+     * @return The bool object
+     */
     Bool
-    boolMetric(std::string name, Labels labels, std::optional<std::string> description = std::nullopt) override;
+    boolMetric(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description = std::nullopt
+    ) override;
 
+    /**
+     * @brief Get an integer based counter metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param description The description of the metric
+     * @return A reference to the counter object
+     */
     CounterInt&
     counterInt(std::string name, Labels labels, std::optional<std::string> description) override;
 
+    /**
+     * @brief Get a double based counter metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param description The description of the metric
+     * @return A reference to the counter object
+     */
     CounterDouble&
     counterDouble(std::string name, Labels labels, std::optional<std::string> description) override;
 
+    /**
+     * @brief Get an integer based gauge metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param description The description of the metric
+     * @return A reference to the gauge object
+     */
     GaugeInt&
     gaugeInt(std::string name, Labels labels, std::optional<std::string> description) override;
 
+    /**
+     * @brief Get a double based gauge metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param description The description of the metric
+     * @return A reference to the gauge object
+     */
     GaugeDouble&
     gaugeDouble(std::string name, Labels labels, std::optional<std::string> description) override;
 
+    /**
+     * @brief Get an integer based histogram metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param buckets The buckets of the metric
+     * @param description The description of the metric
+     * @return A reference to the histogram object
+     */
     HistogramInt&
     histogramInt(
         std::string name,
@@ -213,6 +267,15 @@ public:
         std::optional<std::string> description = std::nullopt
     ) override;
 
+    /**
+     * @brief Get a double based histogram metric. It will be created if it doesn't exist
+     *
+     * @param name The name of the metric
+     * @param labels The labels of the metric
+     * @param buckets The buckets of the metric
+     * @param description The description of the metric
+     * @return A reference to the histogram object
+     */
     HistogramDouble&
     histogramDouble(
         std::string name,
@@ -221,6 +284,12 @@ public:
         std::optional<std::string> description = std::nullopt
     ) override;
 
+    /**
+     * @brief Collect all metrics and return them as a string in Prometheus format
+     *
+     * @return The serialized metrics (compressed if enabled), or an empty string if prometheus is
+     * disabled
+     */
     std::string
     collectMetrics() override;
 
@@ -229,7 +298,12 @@ private:
     getMetricsFamily(std::string name, std::optional<std::string> description, MetricType type);
 
     MetricBase&
-    getMetric(std::string name, Labels labels, std::optional<std::string> description, MetricType type);
+    getMetric(
+        std::string name,
+        Labels labels,
+        std::optional<std::string> description,
+        MetricType type
+    );
 
     template <typename ValueType>
         requires std::same_as<ValueType, std::int64_t> || std::same_as<ValueType, double>
@@ -259,6 +333,14 @@ public:
      */
     static void
     init(util::config::ClioConfigDefinition const& config);
+
+    /**
+     * @brief Whether the singleton has been already initialised
+     *
+     * @return True if the singleton was already initialised and false otherwise
+     */
+    static bool
+    isInitialised();
 
     /**
      * @brief Get a bool based metric. It will be created if it doesn't exist
@@ -315,7 +397,11 @@ public:
      * @return A reference to the gauge object
      */
     static util::prometheus::GaugeInt&
-    gaugeInt(std::string name, util::prometheus::Labels labels, std::optional<std::string> description = std::nullopt);
+    gaugeInt(
+        std::string name,
+        util::prometheus::Labels labels,
+        std::optional<std::string> description = std::nullopt
+    );
 
     /**
      * @brief Get a double based gauge metric. It will be created if it doesn't exist

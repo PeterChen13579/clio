@@ -1,25 +1,5 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/handlers/AccountObjects.hpp"
 
-#include "rpc/Errors.hpp"
 #include "rpc/JS.hpp"
 #include "rpc/RPCHelpers.hpp"
 #include "rpc/common/Types.hpp"
@@ -29,11 +9,14 @@
 #include <boost/json/array.hpp>
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
-#include <boost/json/value_to.hpp>
+#include <rpcspec/Errors.hpp>
 #include <xrpl/basics/strHex.h>
+#include <xrpl/ledger/helpers/SponsorHelpers.h>
+#include <xrpl/protocol/AccountID.h>
 #include <xrpl/protocol/Indexes.h>
 #include <xrpl/protocol/LedgerFormats.h>
 #include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/SField.h>
 #include <xrpl/protocol/STLedgerEntry.h>
 #include <xrpl/protocol/jss.h>
 
@@ -49,66 +32,112 @@
 namespace rpc {
 
 AccountObjectsHandler::Result
-AccountObjectsHandler::process(AccountObjectsHandler::Input input, Context const& ctx) const
+AccountObjectsHandler::process(AccountObjectsHandler::Input const& input, Context const& ctx) const
 {
     auto const range = sharedPtrBackend_->fetchLedgerRange();
     ASSERT(range.has_value(), "AccountObject's ledger range must be available");
-    auto const expectedLgrInfo = getLedgerHeaderFromHashOrSeq(
-        *sharedPtrBackend_, ctx.yield, input.ledgerHash, input.ledgerIndex, range->maxSequence
+    auto const expectedLgrInfo = getLedgerHeaderFromLedgerSpecifier(
+        *sharedPtrBackend_,
+        ctx.yield,
+        input.ledger,
+        range->maxSequence  // NOLINT(bugprone-unchecked-optional-access)
     );
 
-    if (!expectedLgrInfo.has_value())
+    if (not expectedLgrInfo.has_value())
         return Error{expectedLgrInfo.error()};
 
-    auto const& lgrInfo = expectedLgrInfo.value();
-    auto const accountID = accountFromStringStrict(input.account);
-    auto const accountLedgerObject =
-        sharedPtrBackend_->fetchLedgerObject(ripple::keylet::account(*accountID).key, lgrInfo.seq, ctx.yield);
+    auto const& lgrInfo = *expectedLgrInfo;
+    auto const& accountID = input.account;
+    auto const accountLedgerObject = sharedPtrBackend_->fetchLedgerObject(
+        xrpl::keylet::account(accountID).key, lgrInfo.seq, ctx.yield
+    );
 
     if (!accountLedgerObject)
-        return Error{Status{RippledError::rpcACT_NOT_FOUND, "accountNotFound"}};
+        return Error{Status{XrpldError::RpcActNotFound}};
 
-    auto typeFilter = std::optional<std::vector<ripple::LedgerEntryType>>{};
+    auto typeFilter = std::optional<std::vector<xrpl::LedgerEntryType>>{};
 
     if (input.deletionBlockersOnly) {
         typeFilter.emplace();
         auto const& deletionBlockers = util::LedgerTypes::getDeletionBlockerLedgerTypes();
         typeFilter->reserve(deletionBlockers.size());
 
-        for (auto type : deletionBlockers) {
+        for (auto const type : deletionBlockers) {
             if (input.type && input.type != type)
                 continue;
 
             typeFilter->push_back(type);
         }
     } else {
-        if (input.type && input.type != ripple::ltANY)
+        if (input.type && input.type != xrpl::ltANY)
             typeFilter = {*input.type};
     }
 
+    auto const sponsorField = [](xrpl::SLE const& sle,
+                                 xrpl::SField const& field) -> std::optional<xrpl::AccountID> {
+        if (sle.isFieldPresent(field))
+            return sle.getAccountID(field);
+        return std::nullopt;
+    };
+
+    auto const sponsorOf = [&sponsorField](xrpl::SLE const& sle) {
+        // A trust line records a sponsor per side, so either one makes it sponsored.
+        if (sle.getType() == xrpl::ltRIPPLE_STATE) {
+            if (auto const high = sponsorField(sle, xrpl::sfHighSponsor); high.has_value())
+                return high;
+
+            return sponsorField(sle, xrpl::sfLowSponsor);
+        }
+
+        // NFTokenPage is not in isLedgerEntrySupportedBySponsorship's allowlist, so that
+        // predicate alone would report every page as unsponsored; xrpld reads pages on a
+        // separate path for the same reason. No page can actually carry sfSponsor today --
+        // SponsorshipTransfer::preclaim rejects unsupported types with tecNO_PERMISSION -- so
+        // this only starts to matter if NFTokenPage is added to that allowlist upstream.
+        if (sle.getType() == xrpl::ltNFTOKEN_PAGE or xrpl::isLedgerEntrySupportedBySponsorship(sle))
+            return sponsorField(sle, xrpl::sfSponsor);
+
+        return std::optional<xrpl::AccountID>{};
+    };
+
     Output response;
-    auto const addToResponse = [&](ripple::SLE&& sle) {
+    auto const addToResponse = [&](xrpl::SLE&& sle) {
+        if (input.sponsored.has_value() and
+            sponsorOf(sle).has_value() != static_cast<bool>(*input.sponsored)) {
+            return true;
+        }
+
         if (not typeFilter or
-            std::find(std::begin(typeFilter.value()), std::end(typeFilter.value()), sle.getType()) !=
-                std::end(typeFilter.value())) {
+            std::find(std::begin(*typeFilter), std::end(*typeFilter), sle.getType()) !=
+                std::end(*typeFilter)) {
             response.accountObjects.push_back(std::move(sle));
         }
         return true;
     };
 
+    auto const nftIncluded =
+        not typeFilter or std::ranges::contains(*typeFilter, xrpl::ltNFTOKEN_PAGE);
+
     auto const expectedNext = traverseOwnedNodes(
-        *sharedPtrBackend_, *accountID, lgrInfo.seq, input.limit, input.marker, ctx.yield, addToResponse, true
+        *sharedPtrBackend_,
+        accountID,
+        lgrInfo.seq,
+        input.limit,
+        input.marker,
+        ctx.yield,
+        addToResponse,
+        nftIncluded
     );
 
-    if (!expectedNext.has_value())
+    if (not expectedNext.has_value())
         return Error{expectedNext.error()};
 
-    response.ledgerHash = ripple::strHex(lgrInfo.hash);
+    response.ledgerHash = xrpl::strHex(lgrInfo.hash);
     response.ledgerIndex = lgrInfo.seq;
     response.limit = input.limit;
-    response.account = input.account;
+    response.account = xrpl::to_string(accountID);
 
-    auto const& nextMarker = expectedNext.value();
+    auto const& nextMarker = *expectedNext;
 
     if (nextMarker.isNonZero())
         response.marker = nextMarker.toString();
@@ -117,7 +146,11 @@ AccountObjectsHandler::process(AccountObjectsHandler::Input input, Context const
 }
 
 void
-tag_invoke(boost::json::value_from_tag, boost::json::value& jv, AccountObjectsHandler::Output const& output)
+tag_invoke(
+    boost::json::value_from_tag,
+    boost::json::value& jv,
+    AccountObjectsHandler::Output const& output
+)
 {
     auto objects = boost::json::array{};
     std::ranges::transform(
@@ -137,41 +170,7 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, AccountObjectsHa
     };
 
     if (output.marker)
-        jv.as_object()[JS(marker)] = *(output.marker);
-}
-
-AccountObjectsHandler::Input
-tag_invoke(boost::json::value_to_tag<AccountObjectsHandler::Input>, boost::json::value const& jv)
-{
-    auto input = AccountObjectsHandler::Input{};
-    auto const& jsonObject = jv.as_object();
-
-    input.account = boost::json::value_to<std::string>(jv.at(JS(account)));
-
-    if (jsonObject.contains(JS(ledger_hash)))
-        input.ledgerHash = boost::json::value_to<std::string>(jv.at(JS(ledger_hash)));
-
-    if (jsonObject.contains(JS(ledger_index))) {
-        if (!jsonObject.at(JS(ledger_index)).is_string()) {
-            input.ledgerIndex = jv.at(JS(ledger_index)).as_int64();
-        } else if (jsonObject.at(JS(ledger_index)).as_string() != "validated") {
-            input.ledgerIndex = std::stoi(boost::json::value_to<std::string>(jv.at(JS(ledger_index))));
-        }
-    }
-
-    if (jsonObject.contains(JS(type)))
-        input.type = util::LedgerTypes::getLedgerEntryTypeFromStr(boost::json::value_to<std::string>(jv.at(JS(type))));
-
-    if (jsonObject.contains(JS(limit)))
-        input.limit = jv.at(JS(limit)).as_int64();
-
-    if (jsonObject.contains(JS(marker)))
-        input.marker = boost::json::value_to<std::string>(jv.at(JS(marker)));
-
-    if (jsonObject.contains(JS(deletion_blockers_only)))
-        input.deletionBlockersOnly = jsonObject.at(JS(deletion_blockers_only)).as_bool();
-
-    return input;
+        jv.as_object()[JS(marker)] = *output.marker;
 }
 
 }  // namespace rpc

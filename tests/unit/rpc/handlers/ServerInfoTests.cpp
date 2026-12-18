@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/Errors.hpp"
 #include "rpc/common/AnyHandler.hpp"
 #include "rpc/common/Types.hpp"
@@ -28,6 +9,7 @@
 #include "util/MockETLServiceTestFixture.hpp"
 #include "util/MockLoadBalancer.hpp"
 #include "util/MockSubscriptionManager.hpp"
+#include "util/TestConstantClock.hpp"
 #include "util/TestObject.hpp"
 
 #include <boost/json/object.hpp>
@@ -36,6 +18,9 @@
 #include <boost/json/value_to.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
+#include <xrpl/basics/chrono.h>
+#include <xrpl/protocol/LedgerHeader.h>
 
 #include <chrono>
 #include <optional>
@@ -43,22 +28,50 @@
 
 using namespace rpc;
 using namespace data;
-namespace json = boost::json;
 using namespace testing;
-
-using TestServerInfoHandler = BaseServerInfoHandler<MockCounters>;
 
 namespace {
 
-constexpr auto kLEDGER_HASH = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
-constexpr auto kCLIENT_IP = "1.1.1.1";
+constexpr auto kLedgerHash = "4BC50C9B0D8515D3EAAE1E74B29A95804346C491EE1A95BF25E4AAB854A6A652";
+constexpr auto kClientIp = "1.1.1.1";
+constexpr auto kNowUnix = TestConstantClock::kNowUnix;
+
+using TestServerInfoHandler = BaseServerInfoHandler<MockCounters, TestConstantClock>;
 
 }  // namespace
 
 struct RPCServerInfoHandlerTest : HandlerBaseTest, MockLoadBalancerTest, MockCountersTest {
     RPCServerInfoHandlerTest()
     {
+        TestConstantClock::resetCounter();
         backend_->setRange(10, 30);
+    }
+
+    template <typename Callback>
+    void
+    runNormalRequest(xrpl::LedgerHeader const& ledgerHeader, Callback callback)
+    {
+        EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
+        EXPECT_CALL(*backend_, doFetchLedgerObject)
+            .WillOnce(Return(createLegacyFeeSettingBlob(1, 2, 3, 4, 0)));
+        EXPECT_CALL(*mockLoadBalancerPtr_, forwardToXrpld(_, Eq(kClientIp), false, _))
+            .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingInvalidResponse}));
+        EXPECT_CALL(*mockCountersPtr_, uptime).WillOnce(Return(std::chrono::seconds{1234}));
+        EXPECT_CALL(*mockETLServicePtr_, isAmendmentBlocked).WillOnce(Return(false));
+
+        auto const handler = AnyHandler{TestServerInfoHandler{
+            backend_,
+            mockSubscriptionManagerPtr_,
+            mockLoadBalancerPtr_,
+            mockETLServicePtr_,
+            *mockCountersPtr_
+        }};
+
+        runSpawn([&](auto yield) {
+            callback(
+                handler.process(boost::json::parse("{}"), Context{yield, {}, false, kClientIp})
+            );
+        });
     }
 
     static void
@@ -76,13 +89,19 @@ struct RPCServerInfoHandlerTest : HandlerBaseTest, MockLoadBalancerTest, MockCou
         EXPECT_TRUE(info.contains("libxrpl_version"));
         EXPECT_TRUE(info.contains("validated_ledger"));
         EXPECT_TRUE(info.contains("time"));
+        EXPECT_EQ(
+            boost::json::value_to<std::string>(info.at("time")),
+            xrpl::to_string(
+                std::chrono::time_point_cast<std::chrono::microseconds>(TestConstantClock::kNow)
+            )
+        );
         EXPECT_TRUE(info.contains("uptime"));
 
         auto const& validated = info.at("validated_ledger").as_object();
         EXPECT_TRUE(validated.contains("age"));
         EXPECT_EQ(validated.at("age").as_uint64(), 3u);
         EXPECT_TRUE(validated.contains("hash"));
-        EXPECT_EQ(boost::json::value_to<std::string>(validated.at("hash")), kLEDGER_HASH);
+        EXPECT_EQ(boost::json::value_to<std::string>(validated.at("hash")), kLedgerHash);
         EXPECT_TRUE(validated.contains("seq"));
         EXPECT_EQ(validated.at("seq").as_uint64(), 30u);
         EXPECT_TRUE(validated.contains("base_fee_xrp"));
@@ -116,7 +135,7 @@ struct RPCServerInfoHandlerTest : HandlerBaseTest, MockLoadBalancerTest, MockCou
     }
 
     static void
-    validateRippledOutput(rpc::ReturnType const& output)
+    validateXrpldOutput(rpc::ReturnType const& output)
     {
         auto const& result = output.result.value().as_object();
         auto const& info = result.at("info").as_object();
@@ -124,8 +143,10 @@ struct RPCServerInfoHandlerTest : HandlerBaseTest, MockLoadBalancerTest, MockCou
         EXPECT_EQ(info.at("load_factor").as_int64(), 234);
         EXPECT_TRUE(info.contains("validation_quorum"));
         EXPECT_EQ(info.at("validation_quorum").as_int64(), 456);
+        EXPECT_TRUE(info.contains("xrpld_version"));
+        EXPECT_EQ(boost::json::value_to<std::string>(info.at("xrpld_version")), "1234");
         EXPECT_TRUE(info.contains("rippled_version"));
-        EXPECT_EQ(boost::json::value_to<std::string>(info.at("rippled_version")), "1234");
+        EXPECT_EQ(info.at("rippled_version"), info.at("xrpld_version"));
         EXPECT_TRUE(info.contains("network_id"));
         EXPECT_EQ(info.at("network_id").as_int64(), 2);
     }
@@ -139,68 +160,55 @@ TEST_F(RPCServerInfoHandlerTest, NoLedgerHeaderErrorsOutWithInternal)
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(std::nullopt));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto const output = handler.process(req, Context{yield});
 
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "internal");
         EXPECT_EQ(err.at("error_message").as_string(), "Internal error.");
+        EXPECT_EQ(TestConstantClock::callCount(), 0u);
     });
 }
 
 TEST_F(RPCServerInfoHandlerTest, NoFeesErrorsOutWithInternal)
 {
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30);
+    auto const ledgerHeader = createLedgerHeader(kLedgerHash, 30);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
     EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(std::nullopt));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto const output = handler.process(req, Context{yield});
 
         ASSERT_FALSE(output);
         auto const err = rpc::makeError(output.result.error());
         EXPECT_EQ(err.at("error").as_string(), "internal");
         EXPECT_EQ(err.at("error_message").as_string(), "Internal error.");
+        EXPECT_EQ(TestConstantClock::callCount(), 0u);
     });
 }
 
 TEST_F(RPCServerInfoHandlerTest, DefaultOutputIsPresent)
 {
-    MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
-
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
-    EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
-
-    auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
-    EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(feeBlob));
-
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled(testing::_, testing::Eq(kCLIENT_IP), false, testing::_))
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlInvalidResponse}));
-
-    EXPECT_CALL(*rawCountersPtr, uptime).WillOnce(Return(std::chrono::seconds{1234}));
-
-    EXPECT_CALL(*rawETLServicePtr, isAmendmentBlocked).WillOnce(Return(false));
-
-    auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
-    }};
-
-    runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
-        auto const output = handler.process(req, Context{yield, {}, false, kCLIENT_IP});
-
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
+    runNormalRequest(ledgerHeader, [&](auto const& output) {
         validateNormalOutput(output);
 
         // no admin section present by default
@@ -211,32 +219,59 @@ TEST_F(RPCServerInfoHandlerTest, DefaultOutputIsPresent)
     });
 }
 
+TEST_F(RPCServerInfoHandlerTest, SamplesTheClockOnceForTimeAndAge)
+{
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
+    runNormalRequest(ledgerHeader, [&](auto const& output) {
+        ASSERT_TRUE(output);
+        EXPECT_EQ(TestConstantClock::callCount(), 1u);
+    });
+}
+
+TEST_F(RPCServerInfoHandlerTest, FutureLedgerCloseTimeReportsZeroAge)
+{
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix + 5);
+    runNormalRequest(ledgerHeader, [&](auto const& output) {
+        ASSERT_TRUE(output);
+        auto const& result = output.result.value().as_object();
+        auto const& info = result.at("info").as_object();
+        auto const& validated = info.at("validated_ledger").as_object();
+        EXPECT_EQ(validated.at("age").as_uint64(), 0u);
+    });
+}
+
 TEST_F(RPCServerInfoHandlerTest, AmendmentBlockedIsPresentIfSet)
 {
     MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
     EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(feeBlob));
 
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled(testing::_, testing::Eq(kCLIENT_IP), false, testing::_))
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlInvalidResponse}));
+    EXPECT_CALL(
+        *rawBalancerPtr, forwardToXrpld(testing::_, testing::Eq(kClientIp), false, testing::_)
+    )
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingInvalidResponse}));
 
     EXPECT_CALL(*rawCountersPtr, uptime).WillOnce(Return(std::chrono::seconds{1234}));
 
     EXPECT_CALL(*rawETLServicePtr, isAmendmentBlocked).WillOnce(Return(true));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
-        auto const output = handler.process(req, Context{yield, {}, false, kCLIENT_IP});
+        auto const req = boost::json::parse("{}");
+        auto const output = handler.process(req, Context{yield, {}, false, kClientIp});
 
         validateNormalOutput(output);
 
@@ -249,29 +284,35 @@ TEST_F(RPCServerInfoHandlerTest, AmendmentBlockedIsPresentIfSet)
 TEST_F(RPCServerInfoHandlerTest, CorruptionDetectedIsPresentIfSet)
 {
     MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
     EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(feeBlob));
 
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled(testing::_, testing::Eq(kCLIENT_IP), false, testing::_))
-        .WillOnce(Return(std::unexpected{rpc::ClioError::EtlInvalidResponse}));
+    EXPECT_CALL(
+        *rawBalancerPtr, forwardToXrpld(testing::_, testing::Eq(kClientIp), false, testing::_)
+    )
+        .WillOnce(Return(std::unexpected{rpc::ClioError::RpcForwardingInvalidResponse}));
 
     EXPECT_CALL(*rawCountersPtr, uptime).WillOnce(Return(std::chrono::seconds{1234}));
 
     EXPECT_CALL(*rawETLServicePtr, isCorruptionDetected).WillOnce(Return(true));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
-        auto const output = handler.process(req, Context{yield, {}, false, kCLIENT_IP});
+        auto const req = boost::json::parse("{}");
+        auto const output = handler.process(req, Context{yield, {}, false, kClientIp});
 
         validateNormalOutput(output);
 
@@ -284,31 +325,40 @@ TEST_F(RPCServerInfoHandlerTest, CorruptionDetectedIsPresentIfSet)
 TEST_F(RPCServerInfoHandlerTest, CacheReportsEnabledFlagCorrectly)
 {
     MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
 
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).Times(2).WillRepeatedly(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
     EXPECT_CALL(*backend_, doFetchLedgerObject).Times(2).WillRepeatedly(Return(feeBlob));
 
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled(testing::_, testing::Eq(kCLIENT_IP), false, testing::_))
+    EXPECT_CALL(
+        *rawBalancerPtr, forwardToXrpld(testing::_, testing::Eq(kClientIp), false, testing::_)
+    )
         .Times(2)
-        .WillRepeatedly(Return(std::unexpected{rpc::ClioError::EtlInvalidResponse}));
+        .WillRepeatedly(Return(std::unexpected{rpc::ClioError::RpcForwardingInvalidResponse}));
 
-    EXPECT_CALL(*rawCountersPtr, uptime).Times(2).WillRepeatedly(Return(std::chrono::seconds{1234}));
+    EXPECT_CALL(*rawCountersPtr, uptime)
+        .Times(2)
+        .WillRepeatedly(Return(std::chrono::seconds{1234}));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
-        auto const output = handler.process(req, Context{yield, {}, false, kCLIENT_IP});
+        auto const req = boost::json::parse("{}");
+        auto const output = handler.process(req, Context{yield, {}, false, kClientIp});
 
         validateNormalOutput(output);
 
-        auto const& cache = output.result.value().as_object().at("info").as_object().at("cache").as_object();
+        auto const& cache =
+            output.result.value().as_object().at("info").as_object().at("cache").as_object();
         EXPECT_TRUE(cache.contains("is_enabled"));
         EXPECT_EQ(cache.at("is_enabled").as_bool(), true);
     });
@@ -316,12 +366,13 @@ TEST_F(RPCServerInfoHandlerTest, CacheReportsEnabledFlagCorrectly)
     backend_->cache().setDisabled();
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
-        auto const output = handler.process(req, Context{yield, {}, false, kCLIENT_IP});
+        auto const req = boost::json::parse("{}");
+        auto const output = handler.process(req, Context{yield, {}, false, kClientIp});
 
         validateNormalOutput(output);
 
-        auto const& cache = output.result.value().as_object().at("info").as_object().at("cache").as_object();
+        auto const& cache =
+            output.result.value().as_object().at("info").as_object().at("cache").as_object();
         EXPECT_TRUE(cache.contains("is_enabled"));
         EXPECT_EQ(cache.at("is_enabled").as_bool(), false);
     });
@@ -329,18 +380,18 @@ TEST_F(RPCServerInfoHandlerTest, CacheReportsEnabledFlagCorrectly)
 
 TEST_F(RPCServerInfoHandlerTest, AdminSectionPresentWhenAdminFlagIsSet)
 {
-    MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockLoadBalancer const* rawBalancerPtr = mockLoadBalancerPtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const empty = json::object{};
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const empty = boost::json::object{};
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
     EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(feeBlob));
 
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled).WillOnce(Return(empty));
+    EXPECT_CALL(*rawBalancerPtr, forwardToXrpld).WillOnce(Return(empty));
 
     EXPECT_CALL(*rawCountersPtr, uptime).WillOnce(Return(std::chrono::seconds{1234}));
 
@@ -354,11 +405,15 @@ TEST_F(RPCServerInfoHandlerTest, AdminSectionPresentWhenAdminFlagIsSet)
     EXPECT_CALL(*rawETLServicePtr, getInfo).WillOnce(Return(empty));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto const output = handler.process(req, Context{yield, {}, true});
 
         validateNormalOutput(output);
@@ -368,18 +423,18 @@ TEST_F(RPCServerInfoHandlerTest, AdminSectionPresentWhenAdminFlagIsSet)
 
 TEST_F(RPCServerInfoHandlerTest, BackendCountersPresentWhenRequestWithParam)
 {
-    MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockLoadBalancer const* rawBalancerPtr = mockLoadBalancerPtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const empty = json::object{};
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const empty = boost::json::object{};
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
     EXPECT_CALL(*backend_, doFetchLedgerObject).WillOnce(Return(feeBlob));
 
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled).WillOnce(Return(empty));
+    EXPECT_CALL(*rawBalancerPtr, forwardToXrpld).WillOnce(Return(empty));
 
     EXPECT_CALL(*rawCountersPtr, uptime).WillOnce(Return(std::chrono::seconds{1234}));
 
@@ -392,17 +447,22 @@ TEST_F(RPCServerInfoHandlerTest, BackendCountersPresentWhenRequestWithParam)
 
     EXPECT_CALL(*rawETLServicePtr, getInfo).WillOnce(Return(empty));
 
-    EXPECT_CALL(*backend_, stats).WillOnce(Return(boost::json::object{{"read_cout", 10}, {"write_count", 3}}));
+    EXPECT_CALL(*backend_, stats)
+        .WillOnce(Return(boost::json::object{{"read_cout", 10}, {"write_count", 3}}));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse(R"JSON(
-        {
-            "backend_counters": true
-        }
+        auto const req = boost::json::parse(R"JSON(
+            {
+                "backend_counters": true
+            }
         )JSON");
         auto const output = handler.process(req, Context{yield, {}, true});
 
@@ -411,14 +471,14 @@ TEST_F(RPCServerInfoHandlerTest, BackendCountersPresentWhenRequestWithParam)
     });
 }
 
-TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesPresent)
+TEST_F(RPCServerInfoHandlerTest, XrpldForwardedValuesPresent)
 {
-    MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockLoadBalancer const* rawBalancerPtr = mockLoadBalancerPtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const empty = json::object{};
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const empty = boost::json::object{};
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
@@ -428,7 +488,7 @@ TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesPresent)
 
     EXPECT_CALL(*rawETLServicePtr, isAmendmentBlocked).WillOnce(Return(false));
 
-    auto const rippledObj = json::parse(R"JSON({
+    auto const xrpldObj = boost::json::parse(R"JSON({
         "result": {
             "info": {
                 "build_version": "1234",
@@ -438,7 +498,7 @@ TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesPresent)
             }
         }
     })JSON");
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled).WillOnce(Return(rippledObj.as_object()));
+    EXPECT_CALL(*rawBalancerPtr, forwardToXrpld).WillOnce(Return(xrpldObj.as_object()));
 
     // admin calls
     EXPECT_CALL(*rawCountersPtr, report).WillOnce(Return(empty));
@@ -448,27 +508,31 @@ TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesPresent)
     EXPECT_CALL(*rawETLServicePtr, getInfo).WillOnce(Return(empty));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto const output = handler.process(req, Context{yield, {}, true});
 
         validateNormalOutput(output);
         validateAdminOutput(output);
-        validateRippledOutput(output);
+        validateXrpldOutput(output);
     });
 }
 
-TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesMissingNoExceptionThrown)
+TEST_F(RPCServerInfoHandlerTest, XrpldForwardedValuesMissingNoExceptionThrown)
 {
-    MockLoadBalancer* rawBalancerPtr = mockLoadBalancerPtr_.get();
-    MockCounters* rawCountersPtr = mockCountersPtr_.get();
-    MockETLService* rawETLServicePtr = mockETLServicePtr_.get();
+    MockLoadBalancer const* rawBalancerPtr = mockLoadBalancerPtr_.get();
+    MockCounters const* rawCountersPtr = mockCountersPtr_.get();
+    MockETLService const* rawETLServicePtr = mockETLServicePtr_.get();
 
-    auto const empty = json::object{};
-    auto const ledgerHeader = createLedgerHeader(kLEDGER_HASH, 30, 3);  // 3 seconds old
+    auto const empty = boost::json::object{};
+    auto const ledgerHeader = createLedgerHeaderWithUnixTime(kLedgerHash, 30, kNowUnix - 3);
     EXPECT_CALL(*backend_, fetchLedgerBySequence).WillOnce(Return(ledgerHeader));
 
     auto const feeBlob = createLegacyFeeSettingBlob(1, 2, 3, 4, 0);
@@ -478,12 +542,12 @@ TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesMissingNoExceptionThrown)
 
     EXPECT_CALL(*rawETLServicePtr, isAmendmentBlocked).WillOnce(Return(false));
 
-    auto const rippledObj = json::parse(R"JSON({
+    auto const xrpldObj = boost::json::parse(R"JSON({
         "result": {
             "info": {}
         }
     })JSON");
-    EXPECT_CALL(*rawBalancerPtr, forwardToRippled).WillOnce(Return(rippledObj.as_object()));
+    EXPECT_CALL(*rawBalancerPtr, forwardToXrpld).WillOnce(Return(xrpldObj.as_object()));
 
     // admin calls
     EXPECT_CALL(*rawCountersPtr, report).WillOnce(Return(empty));
@@ -493,15 +557,23 @@ TEST_F(RPCServerInfoHandlerTest, RippledForwardedValuesMissingNoExceptionThrown)
     EXPECT_CALL(*rawETLServicePtr, getInfo).WillOnce(Return(empty));
 
     auto const handler = AnyHandler{TestServerInfoHandler{
-        backend_, mockSubscriptionManagerPtr_, mockLoadBalancerPtr_, mockETLServicePtr_, *mockCountersPtr_
+        backend_,
+        mockSubscriptionManagerPtr_,
+        mockLoadBalancerPtr_,
+        mockETLServicePtr_,
+        *mockCountersPtr_
     }};
 
     runSpawn([&](auto yield) {
-        auto const req = json::parse("{}");
+        auto const req = boost::json::parse("{}");
         auto const output = handler.process(req, Context{yield, {}, true});
 
         validateNormalOutput(output);
         validateAdminOutput(output);
+
+        auto const& info = output.result.value().as_object().at("info").as_object();
+        EXPECT_FALSE(info.contains("xrpld_version"));
+        EXPECT_FALSE(info.contains("rippled_version"));
     });
 }
 

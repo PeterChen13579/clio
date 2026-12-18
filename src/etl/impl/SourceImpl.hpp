@@ -1,34 +1,17 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
+#include "etl/InitialLoadObserverInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "etl/Source.hpp"
 #include "etl/impl/ForwardingSource.hpp"
 #include "etl/impl/GrpcSource.hpp"
 #include "etl/impl/SubscriptionSource.hpp"
-#include "rpc/Errors.hpp"
 
 #include <boost/asio/spawn.hpp>
 #include <boost/json/object.hpp>
 #include <grpcpp/support/status.h>
 #include <org/xrpl/rpc/v1/get_ledger.pb.h>
+#include <rpcspec/Errors.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -51,8 +34,8 @@ namespace etl::impl {
  */
 template <
     typename GrpcSourceType = GrpcSource,
-    typename SubscriptionSourceTypePtr = std::unique_ptr<SubscriptionSource>,
-    typename ForwardingSourceType = ForwardingSource>
+    typename SubscriptionSourceTypePtr = std::unique_ptr<impl::SubscriptionSource>,
+    typename ForwardingSourceType = impl::ForwardingSource>
 class SourceImpl : public SourceBase {
     std::string ip_;
     std::string wsPort_;
@@ -106,6 +89,7 @@ public:
     stop(boost::asio::yield_context yield) final
     {
         subscriptionSource_->stop(yield);
+        grpcSource_.stop(yield);
     }
 
     /**
@@ -113,7 +97,7 @@ public:
      *
      * @return true if source is connected; false otherwise
      */
-    bool
+    [[nodiscard]] bool
     isConnected() const final
     {
         return subscriptionSource_->isConnected();
@@ -135,7 +119,7 @@ public:
      *
      * @return JSON representation of the source
      */
-    boost::json::object
+    [[nodiscard]] boost::json::object
     toJson() const final
     {
         boost::json::object res;
@@ -146,18 +130,23 @@ public:
         res["ws_port"] = wsPort_;
         res["grpc_port"] = grpcPort_;
 
-        auto last = subscriptionSource_->lastMessageTime();
+        auto const last = subscriptionSource_->lastMessageTime();
         if (last.time_since_epoch().count() != 0) {
             res["last_msg_age_seconds"] = std::to_string(
-                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - last).count()
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - last
+                )
+                    .count()
             );
         }
 
         return res;
     }
 
-    /** @return String representation of the source (for debug) */
-    std::string
+    /**
+     * @return String representation of the source (for debug)
+     */
+    [[nodiscard]] std::string
     toString() const final
     {
         return "{validated range: " + subscriptionSource_->validatedRange() + ", ip: " + ip_ +
@@ -170,7 +159,7 @@ public:
      * @param sequence The ledger sequence to check
      * @return true if ledger is in the range of this source; false otherwise
      */
-    bool
+    [[nodiscard]] bool
     hasLedger(uint32_t sequence) const final
     {
         return subscriptionSource_->hasLedger(sequence);
@@ -179,11 +168,12 @@ public:
     /**
      * @brief Fetch data for a specific ledger.
      *
-     * This function will continuously try to fetch data for the specified ledger until the fetch succeeds, the ledger
-     * is found in the database, or the server is shutting down.
+     * This function will continuously try to fetch data for the specified ledger until the fetch
+     * succeeds, the ledger is found in the database, or the server is shutting down.
      *
      * @param sequence Sequence of the ledger to fetch
-     * @param getObjects Whether to get the account state diff between this ledger and the prior one; defaults to true
+     * @param getObjects Whether to get the account state diff between this ledger and the prior
+     * one; defaults to true
      * @param getObjectNeighbors Whether to request object neighbors; defaults to false
      * @return A std::pair of the response status and the response itself
      */
@@ -198,32 +188,37 @@ public:
      *
      * @param sequence Sequence of the ledger to download
      * @param numMarkers Number of markers to generate for async calls
+     * @param loader InitialLoadObserverInterface implementation
      * @return A std::pair of the data and a bool indicating whether the download was successful
      */
-    std::pair<std::vector<std::string>, bool>
-    loadInitialLedger(uint32_t sequence, std::uint32_t numMarkers) final
+    InitialLedgerLoadResult
+    loadInitialLedger(
+        uint32_t sequence,
+        std::uint32_t numMarkers,
+        InitialLoadObserverInterface& loader
+    ) final
     {
-        return grpcSource_.loadInitialLedger(sequence, numMarkers);
+        return grpcSource_.loadInitialLedger(sequence, numMarkers, loader);
     }
 
     /**
-     * @brief Forward a request to rippled.
+     * @brief Forward a request to xrpld.
      *
      * @param request The request to forward
-     * @param forwardToRippledClientIp IP of the client forwarding this request if known
+     * @param forwardToXrpldClientIp IP of the client forwarding this request if known
      * @param xUserValue Optional value of the X-User header
      * @param yield The coroutine context
      * @return Response or ClioError
      */
-    std::expected<boost::json::object, rpc::ClioError>
-    forwardToRippled(
+    [[nodiscard]] std::expected<boost::json::object, rpc::ClioError>
+    forwardToXrpld(
         boost::json::object const& request,
-        std::optional<std::string> const& forwardToRippledClientIp,
+        std::optional<std::string> const& forwardToXrpldClientIp,
         std::string_view xUserValue,
         boost::asio::yield_context yield
     ) const final
     {
-        return forwardingSource_.forwardToRippled(request, forwardToRippledClientIp, xUserValue, yield);
+        return forwardingSource_.forwardToXrpld(request, forwardToXrpldClientIp, xUserValue, yield);
     }
 };
 

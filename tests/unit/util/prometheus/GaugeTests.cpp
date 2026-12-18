@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/prometheus/Gauge.hpp"
 
 #include <gmock/gmock.h>
@@ -36,7 +17,11 @@ struct AnyGaugeTests : ::testing::Test {
     };
 
     ::testing::StrictMock<MockGaugeImpl> mockGaugeImpl;
-    GaugeInt gauge{"test_gauge", R"(label1="value1",label2="value2")", static_cast<MockGaugeImpl&>(mockGaugeImpl)};
+    GaugeInt gauge{
+        "test_gauge",
+        R"(label1="value1",label2="value2")",
+        static_cast<MockGaugeImpl&>(mockGaugeImpl)
+    };
 };
 
 TEST_F(AnyGaugeTests, operatorAdd)
@@ -92,30 +77,30 @@ TEST_F(GaugeIntTests, set)
 
 TEST_F(GaugeIntTests, multithreadAddAndSubtract)
 {
-    static constexpr auto kNUM_ADDITIONS = 1000;
-    static constexpr auto kNUM_NUMBER_ADDITIONS = 100;
-    static constexpr auto kNUMBER_TO_ADD = 11;
-    static constexpr auto kNUM_SUBTRACTIONS = 2000;
-    static constexpr auto kNUM_NUMBER_SUBTRACTIONS = 300;
-    static constexpr auto kNUMBER_TO_SUBTRACT = 300;
+    static constexpr auto kNumAdditions = 1000;
+    static constexpr auto kNumNumberAdditions = 100;
+    static constexpr auto kNumberToAdd = 11;
+    static constexpr auto kNumSubtractions = 2000;
+    static constexpr auto kNumNumberSubtractions = 300;
+    static constexpr auto kNumberToSubtract = 300;
     std::thread thread1([&] {
-        for (int i = 0; i < kNUM_ADDITIONS; ++i) {
+        for (int i = 0; i < kNumAdditions; ++i) {
             ++gauge;
         }
     });
     std::thread thread2([&] {
-        for (int i = 0; i < kNUM_NUMBER_ADDITIONS; ++i) {
-            gauge += kNUMBER_TO_ADD;
+        for (int i = 0; i < kNumNumberAdditions; ++i) {
+            gauge += kNumberToAdd;
         }
     });
     std::thread thread3([&] {
-        for (int i = 0; i < kNUM_SUBTRACTIONS; ++i) {
+        for (int i = 0; i < kNumSubtractions; ++i) {
             --gauge;
         }
     });
     std::thread thread4([&] {
-        for (int i = 0; i < kNUM_NUMBER_SUBTRACTIONS; ++i) {
-            gauge -= kNUMBER_TO_SUBTRACT;
+        for (int i = 0; i < kNumNumberSubtractions; ++i) {
+            gauge -= kNumberToSubtract;
         }
     });
     thread1.join();
@@ -124,8 +109,8 @@ TEST_F(GaugeIntTests, multithreadAddAndSubtract)
     thread4.join();
     EXPECT_EQ(
         gauge.value(),
-        kNUM_ADDITIONS + (kNUM_NUMBER_ADDITIONS * kNUMBER_TO_ADD) - kNUM_SUBTRACTIONS -
-            (kNUM_NUMBER_SUBTRACTIONS * kNUMBER_TO_SUBTRACT)
+        kNumAdditions + (kNumNumberAdditions * kNumberToAdd) - kNumSubtractions -
+            (kNumNumberSubtractions * kNumberToSubtract)
     );
 }
 
@@ -166,30 +151,30 @@ TEST_F(GaugeDoubleTests, set)
 
 TEST_F(GaugeDoubleTests, multithreadAddAndSubtract)
 {
-    static constexpr auto kNUM_ADDITIONS = 1000;
-    static constexpr auto kNUM_NUMBER_ADDITIONS = 100;
-    static constexpr auto kNUMBER_TO_ADD = 11.1234;
-    static constexpr auto kNUM_SUBTRACTIONS = 2000;
-    static constexpr auto kNUM_NUMBER_SUBTRACTIONS = 300;
-    static constexpr auto kNUMBER_TO_SUBTRACT = 300.321;
+    static constexpr auto kNumAdditions = 1000;
+    static constexpr auto kNumNumberAdditions = 100;
+    static constexpr auto kNumberToAdd = 11.1234;
+    static constexpr auto kNumSubtractions = 2000;
+    static constexpr auto kNumNumberSubtractions = 300;
+    static constexpr auto kNumberToSubtract = 300.321;
     std::thread thread1([&] {
-        for (int i = 0; i < kNUM_ADDITIONS; ++i) {
+        for (int i = 0; i < kNumAdditions; ++i) {
             ++gauge;
         }
     });
     std::thread thread2([&] {
-        for (int i = 0; i < kNUM_NUMBER_ADDITIONS; ++i) {
-            gauge += kNUMBER_TO_ADD;
+        for (int i = 0; i < kNumNumberAdditions; ++i) {
+            gauge += kNumberToAdd;
         }
     });
     std::thread thread3([&] {
-        for (int i = 0; i < kNUM_SUBTRACTIONS; ++i) {
+        for (int i = 0; i < kNumSubtractions; ++i) {
             --gauge;
         }
     });
     std::thread thread4([&] {
-        for (int i = 0; i < kNUM_NUMBER_SUBTRACTIONS; ++i) {
-            gauge -= kNUMBER_TO_SUBTRACT;
+        for (int i = 0; i < kNumNumberSubtractions; ++i) {
+            gauge -= kNumberToSubtract;
         }
     });
     thread1.join();
@@ -198,8 +183,8 @@ TEST_F(GaugeDoubleTests, multithreadAddAndSubtract)
     thread4.join();
     EXPECT_NEAR(
         gauge.value(),
-        kNUM_ADDITIONS + (kNUM_NUMBER_ADDITIONS * kNUMBER_TO_ADD) - kNUM_SUBTRACTIONS -
-            (kNUM_NUMBER_SUBTRACTIONS * kNUMBER_TO_SUBTRACT),
+        kNumAdditions + (kNumNumberAdditions * kNumberToAdd) - kNumSubtractions -
+            (kNumNumberSubtractions * kNumberToSubtract),
         1e-9
     );
 }

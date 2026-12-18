@@ -1,33 +1,12 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
-#include "rpc/Errors.hpp"
-#include "util/BlockingCache.hpp"
+#include "util/Mutex.hpp"
 
-#include <boost/asio/spawn.hpp>
-#include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
 
 #include <chrono>
-#include <memory>
+#include <optional>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -36,89 +15,117 @@ namespace util {
 
 /**
  * @brief Cache of requests' responses with TTL support and configurable cacheable commands
- *
- * This class implements a time-based expiration cache for RPC responses. It allows
- * caching responses for specified commands and automatically invalidates them after
- * a configured timeout period. The cache uses BlockingCache internally to handle
- * concurrent access and updates.
  */
 class ResponseExpirationCache {
-public:
     /**
-     * @brief A data structure to store a cache entry with its timestamp
+     * @brief A class to store a cache entry.
      */
-    struct EntryData {
-        std::chrono::steady_clock::time_point lastUpdated;  ///< When the entry was last updated
-        boost::json::object response;                       ///< The cached response data
+    class Entry {
+        std::chrono::steady_clock::time_point lastUpdated_;
+        std::optional<boost::json::object> response_;
+
+    public:
+        /**
+         * @brief Put a response into the cache
+         *
+         * @param response The response to store
+         */
+        void
+        put(boost::json::object response);
+
+        /**
+         * @brief Get the response from the cache
+         *
+         * @return The response
+         */
+        [[nodiscard]] std::optional<boost::json::object>
+        get() const;
+
+        /**
+         * @brief Get the last time the cache was updated
+         *
+         * @return The last time the cache was updated
+         */
+        [[nodiscard]] std::chrono::steady_clock::time_point
+        lastUpdated() const;
+
+        /**
+         * @brief Invalidate the cache entry
+         */
+        void
+        invalidate();
     };
 
-    /**
-     * @brief A data structure to represent errors that can occur during an update of the cache
-     */
-    struct Error {
-        rpc::Status status;           ///< The status code and message of the error
-        boost::json::array warnings;  ///< Any warnings related to the request
-
-        bool
-        operator==(Error const&) const = default;
-    };
-
-    using CacheEntry = util::BlockingCache<EntryData, Error>;
-
-private:
     std::chrono::steady_clock::duration cacheTimeout_;
-    std::unordered_map<std::string, std::unique_ptr<CacheEntry>> cache_;
+    std::unordered_map<std::string, util::Mutex<Entry, std::shared_mutex>> cache_;
+
+    bool
+    shouldCache(std::string const& cmd);
+
+    /**
+     * @brief Check whether a request is "bare" (carries no response-customizing params).
+     *
+     * A request is bare iff every key it contains is one of: "command", "method", "id".
+     * Any other key (e.g. "api_version", "hash", "counters", "ledger_index") makes the request
+     * non-bare, and the cache must be bypassed for it.
+     *
+     * @param request The request object to inspect
+     * @return true if the request is bare; false otherwise
+     */
+    static bool
+    isBareRequest(boost::json::object const& request);
 
 public:
     /**
-     * @brief Construct a new ResponseExpirationCache object
+     * @brief Construct a new Cache object
      *
-     * @param cacheTimeout The time period after which cached entries expire
-     * @param cmds The commands that should be cached (requests for other commands won't be cached)
+     * @param cacheTimeout The time for cache entries to expire
+     * @param cmds The commands that should be cached
      */
     ResponseExpirationCache(
         std::chrono::steady_clock::duration cacheTimeout,
         std::unordered_set<std::string> const& cmds
-    );
+    )
+        : cacheTimeout_(cacheTimeout)
+    {
+        for (auto const& command : cmds) {
+            cache_.emplace(command, Entry{});
+        }
+    }
 
     /**
-     * @brief Check if the given command should be cached
+     * @brief Get a response from the cache
      *
-     * @param cmd The command to check
-     * @return true if the command should be cached, false otherwise
-     */
-    bool
-    shouldCache(std::string const& cmd);
-
-    using Updater = CacheEntry::Updater;
-    using Verifier = CacheEntry::Verifier;
-
-    /**
-     * @brief Get a cached response or update the cache if necessary
+     * Only bare requests (those carrying no response-customizing params beyond "command", "method",
+     * and "id") are served from the cache. Non-bare requests always return std::nullopt.
      *
-     * This method returns a cached response if it exists and hasn't expired.
-     * If the cache entry is expired or doesn't exist, it calls the updater to
-     * generate a new value. If multiple coroutines request the same entry
-     * simultaneously, only one updater will be called while others wait.
-     *
-     * @note cmd must be one of the commands that are cached. There is an ASSERT() inside the function
-     *
-     * @param yield Asio yield context for coroutine suspension
      * @param cmd The command to get the response for
-     * @param updater Function to generate the response if not in cache or expired
-     * @param verifier Function to validate if a response should be cached
-     * @return The cached or newly generated response, or an error
+     * @param request The full request object; used to determine whether the request is bare
+     * @return The cached response if available and not expired, or std::nullopt otherwise
      */
-    [[nodiscard]] std::expected<boost::json::object, Error>
-    getOrUpdate(boost::asio::yield_context yield, std::string const& cmd, Updater updater, Verifier verifier);
+    [[nodiscard]] std::optional<boost::json::object>
+    get(std::string const& cmd, boost::json::object const& request) const;
+
+    /**
+     * @brief Put a response into the cache if the request should be cached
+     *
+     * Only bare requests (those carrying no response-customizing params beyond "command", "method",
+     * and "id") are stored in the cache. Non-bare requests are silently ignored.
+     *
+     * @param cmd The command to store the response for
+     * @param request The full request object; used to determine whether the request is bare
+     * @param response The response to store
+     */
+    void
+    put(std::string const& cmd,
+        boost::json::object const& request,
+        boost::json::object const& response);
 
     /**
      * @brief Invalidate all entries in the cache
-     *
-     * This causes all cached entries to be cleared, forcing the next access
-     * to generate new responses.
      */
     void
     invalidate();
 };
+
 }  // namespace util

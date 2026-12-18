@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/config/ConfigDefinition.hpp"
@@ -38,6 +19,9 @@ namespace web {
  */
 class AdminVerificationStrategy {
 public:
+    /**
+     * @brief The header type of an HTTP request with a string body.
+     */
     using RequestHeader = boost::beast::http::request<boost::beast::http::string_body>::header_type;
     virtual ~AdminVerificationStrategy() = default;
 
@@ -48,7 +32,7 @@ public:
      * @param ip The ip addr of the client
      * @return true if authorized; false otherwise
      */
-    virtual bool
+    [[nodiscard]] virtual bool
     isAdmin(RequestHeader const& request, std::string_view ip) const = 0;
 };
 
@@ -64,7 +48,7 @@ public:
      * @param ip The ip addr of the client
      * @return true if authorized; false otherwise
      */
-    bool
+    [[nodiscard]] bool
     isAdmin(RequestHeader const&, std::string_view ip) const override;
 };
 
@@ -79,7 +63,7 @@ public:
     /**
      * @brief The prefix for the password in the request header.
      */
-    static constexpr std::string_view kPASSWORD_PREFIX = "Password ";
+    static constexpr std::string_view kPasswordPrefix = "Password ";
 
     /**
      * @brief Construct a new PasswordAdminVerificationStrategy object
@@ -95,7 +79,7 @@ public:
      * @param request The request from a host
      * @return true if the password from request matches admin password from config
      */
-    bool
+    [[nodiscard]] bool
     isAdmin(RequestHeader const& request, std::string_view) const override;
 };
 
@@ -103,8 +87,8 @@ public:
  * @brief Factory function for creating an admin verification strategy.
  *
  * @param password The optional password to check.
- * @return Admin verification strategy. If password is provided, it will be PasswordAdminVerificationStrategy.
- * Otherwise, it will be IPAdminVerificationStrategy.
+ * @return Admin verification strategy. If password is provided, it will be
+ * PasswordAdminVerificationStrategy. Otherwise, it will be IPAdminVerificationStrategy.
  */
 std::shared_ptr<AdminVerificationStrategy>
 makeAdminVerificationStrategy(std::optional<std::string> password);
@@ -112,10 +96,10 @@ makeAdminVerificationStrategy(std::optional<std::string> password);
 /**
  * @brief Factory function for creating an admin verification strategy from server config.
  *
- * @param serverConfig The clio config.
+ * @param config The clio config.
  * @return Admin verification strategy according to the config or an error message.
  */
 std::expected<std::shared_ptr<AdminVerificationStrategy>, std::string>
-makeAdminVerificationStrategy(util::config::ClioConfigDefinition const& serverConfig);
+makeAdminVerificationStrategy(util::config::ClioConfigDefinition const& config);
 
 }  // namespace web

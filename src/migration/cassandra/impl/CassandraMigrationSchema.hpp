@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/cassandra/Handle.hpp"
@@ -24,7 +5,7 @@
 #include "data/cassandra/SettingsProvider.hpp"
 #include "data/cassandra/Types.hpp"
 
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <functional>
 #include <string>
@@ -32,7 +13,8 @@
 namespace migration::cassandra::impl {
 
 /**
- * @brief The schema for the migration process. It contains the prepared statements only used for the migration process.
+ * @brief The schema for the migration process. It contains the prepared statements only used for
+ * the migration process.
  */
 class CassandraMigrationSchema {
     using SettingsProviderType = data::cassandra::SettingsProvider;
@@ -44,7 +26,8 @@ public:
      *
      * @param settings The settings provider of database
      */
-    explicit CassandraMigrationSchema(SettingsProviderType const& settings) : settingsProvider_{settings}
+    explicit CassandraMigrationSchema(SettingsProviderType const& settings)
+        : settingsProvider_{settings}
     {
     }
 
@@ -53,6 +36,7 @@ public:
      *
      * @param handler The database handler
      * @param tableName The name of the table
+     * @param selectColumns Explicit columns to select, in TableDesc::Row order
      * @param key The partition key of the table
      * @return The prepared statement
      */
@@ -60,19 +44,25 @@ public:
     getPreparedFullScanStatement(
         data::cassandra::Handle const& handler,
         std::string const& tableName,
+        std::string const& selectColumns,
         std::string const& key
     )
     {
-        return handler.prepare(fmt::format(
-            R"(
-            SELECT *
+        return handler.prepare(
+            fmt::format(
+                R"(
+            SELECT {}
               FROM {}
              WHERE TOKEN({}) >= ? AND TOKEN({}) <= ?
             )",
-            data::cassandra::qualifiedTableName<SettingsProviderType>(settingsProvider_.get(), tableName),
-            key,
-            key
-        ));
+                selectColumns,
+                data::cassandra::qualifiedTableName<SettingsProviderType>(
+                    settingsProvider_.get(), tableName
+                ),
+                key,
+                key
+            )
+        );
     }
 
     /**
@@ -84,15 +74,19 @@ public:
     data::cassandra::PreparedStatement const&
     getPreparedInsertMigratedMigrator(data::cassandra::Handle const& handler)
     {
-        static auto kPREPARED = handler.prepare(fmt::format(
-            R"(
+        static auto const kPrepared = handler.prepare(
+            fmt::format(
+                R"(
             INSERT INTO {}
                    (migrator_name, status)
             VALUES (?, ?)
             )",
-            data::cassandra::qualifiedTableName<SettingsProviderType>(settingsProvider_.get(), "migrator_status")
-        ));
-        return kPREPARED;
+                data::cassandra::qualifiedTableName<SettingsProviderType>(
+                    settingsProvider_.get(), "migrator_status"
+                )
+            )
+        );
+        return kPrepared;
     }
 };
 }  // namespace migration::cassandra::impl

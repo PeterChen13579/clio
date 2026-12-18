@@ -1,59 +1,48 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
-#include "rpc/JS.hpp"
-#include "rpc/common/Modifiers.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
 
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
+#include <rpcspec/handlers/account_channels/Types.hpp>
 #include <xrpl/protocol/STLedgerEntry.h>
-#include <xrpl/protocol/jss.h>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rpc {
 
 /**
- * @brief The account_channels method returns information about an account's Payment Channels. This includes only
- * channels where the specified account is the channel's source, not the destination.
+ * @brief The account_channels method returns information about an account's Payment Channels. This
+ * includes only channels where the specified account is the channel's source, not the destination.
  * All information retrieved is relative to a particular version of the ledger.
  *
  * For more details see: https://xrpl.org/account_channels.html
  */
-class AccountChannelsHandler {
+class AccountChannelsHandler
+    : public rpc::HandlerFor<rpc::spec::handlers::account_channels::Input> {
     // dependencies
     std::shared_ptr<BackendInterface> const sharedPtrBackend_;
 
 public:
-    static constexpr auto kLIMIT_MIN = 10;
-    static constexpr auto kLIMIT_MAX = 400;
-    static constexpr auto kLIMIT_DEFAULT = 200;
+    /**
+     * @brief Minimum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMin = rpc::spec::handlers::account_channels::kLimitMin;
+    /**
+     * @brief Maximum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMax = rpc::spec::handlers::account_channels::kLimitMax;
+    /**
+     * @brief Value of `limit` used when the request does not specify one
+     */
+    static constexpr auto kLimitDefault = rpc::spec::handlers::account_channels::kLimitDefault;
 
     /**
      * @brief A struct to hold data for one channel response
@@ -61,46 +50,37 @@ public:
      * @note type aligned with SField.h
      */
     struct ChannelResponse {
-        std::string channelID;
-        std::string account;
-        std::string accountDestination;
-        std::string amount;
-        std::string balance;
-        std::optional<std::string> publicKey;
-        std::optional<std::string> publicKeyHex;
-        uint32_t settleDelay{};
-        std::optional<uint32_t> expiration;
-        std::optional<uint32_t> cancelAfter;
-        std::optional<uint32_t> sourceTag;
-        std::optional<uint32_t> destinationTag;
+        std::string channelID;                 ///< Unique ID of the payment channel (hex)
+        std::string account;                   ///< Source account that owns the channel
+        std::string accountDestination;        ///< Destination account of the channel
+        std::string amount;                    ///< Total XRP, in drops, allocated to the channel
+        std::string balance;                   ///< XRP, in drops, already paid out of the channel
+        std::optional<std::string> publicKey;  ///< Channel public key, base58-encoded
+        std::optional<std::string> publicKeyHex;  ///< Channel public key, hex-encoded
+        uint32_t settleDelay{};  ///< Seconds the source must wait before closing the channel
+        std::optional<uint32_t> expiration;      ///< Time after which the channel can be closed
+        std::optional<uint32_t> cancelAfter;     ///< Immutable expiration time of the channel
+        std::optional<uint32_t> sourceTag;       ///< Source tag of the channel, if any
+        std::optional<uint32_t> destinationTag;  ///< Destination tag of the channel, if any
     };
 
     /**
      * @brief A struct to hold the output data of the command
      */
     struct Output {
-        std::vector<ChannelResponse> channels;
-        std::string account;
-        std::string ledgerHash;
-        uint32_t ledgerIndex{};
+        std::vector<ChannelResponse> channels;  ///< Payment channels owned by the account
+        std::string account;                    ///< The account whose channels are returned
+        std::string ledgerHash;                 ///< Hash of the ledger used for the request
+        uint32_t ledgerIndex{};                 ///< Sequence of the ledger used for the request
         // validated should be sent via framework
-        bool validated = true;
-        uint32_t limit{};
-        std::optional<std::string> marker;
+        bool validated = true;              ///< Whether the ledger is validated
+        uint32_t limit{};                   ///< Maximum number of channels requested
+        std::optional<std::string> marker;  ///< Pagination marker to resume from, if more results
     };
 
     /**
-     * @brief A struct to hold the input data for the command
+     * @brief The result type of the command: the Output on success or an error Status
      */
-    struct Input {
-        std::string account;
-        std::optional<std::string> destinationAccount;
-        std::optional<std::string> ledgerHash;
-        std::optional<uint32_t> ledgerIndex;
-        uint32_t limit = kLIMIT_DEFAULT;
-        std::optional<std::string> marker;
-    };
-
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -108,33 +88,9 @@ public:
      *
      * @param sharedPtrBackend The backend to use
      */
-    AccountChannelsHandler(std::shared_ptr<BackendInterface> const& sharedPtrBackend)
-        : sharedPtrBackend_(sharedPtrBackend)
+    AccountChannelsHandler(std::shared_ptr<BackendInterface> sharedPtrBackend)
+        : sharedPtrBackend_(std::move(sharedPtrBackend))
     {
-    }
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        static auto const kRPC_SPEC = RpcSpec{
-            {JS(account), validation::Required{}, validation::CustomValidators::accountValidator},
-            {JS(destination_account), validation::Type<std::string>{}, validation::CustomValidators::accountValidator},
-            {JS(ledger_hash), validation::CustomValidators::uint256HexStringValidator},
-            {JS(limit),
-             validation::Type<uint32_t>{},
-             validation::Min(1u),
-             modifiers::Clamp<int32_t>{kLIMIT_MIN, kLIMIT_MAX}},
-            {JS(ledger_index), validation::CustomValidators::ledgerIndexValidator},
-            {JS(marker), validation::CustomValidators::accountMarkerValidator},
-        };
-
-        return kRPC_SPEC;
     }
 
     /**
@@ -144,12 +100,12 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     static void
-    addChannel(std::vector<ChannelResponse>& jsonChannels, ripple::SLE const& channelSle);
+    addChannel(std::vector<ChannelResponse>& jsonChannels, xrpl::SLE const& channelSle);
 
     /**
      * @brief Convert the Output to a JSON object
@@ -159,15 +115,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert a JSON object to Input type
-     *
-     * @param jv The JSON object to convert
-     * @return Input parsed from the JSON object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 
     /**
      * @brief Convert the ChannelResponse to a JSON object

@@ -1,75 +1,49 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "feed/SubscriptionManagerInterface.hpp"
 #include "feed/Types.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
 
-#include <boost/json/conversion.hpp>
-#include <boost/json/value.hpp>
-#include <boost/json/value_to.hpp>
-#include <xrpl/protocol/Book.h>
-#include <xrpl/protocol/ErrorCodes.h>
-#include <xrpl/protocol/jss.h>
+#include <rpcspec/handlers/unsubscribe/Types.hpp>
+#include <xrpl/protocol/AccountID.h>
+#include <xrpl/protocol/UintTypes.h>
 
-#include <cstdint>
+#include <expected>
 #include <memory>
-#include <optional>
-#include <string>
 #include <vector>
 
 namespace rpc {
 
 /**
  * @brief Handles the `unsubscribe` command which is used to disconnect a subscriber from a feed.
- * The unsubscribe command tells the server to stop sending messages for a particular subscription or set of
- * subscriptions.
+ * The unsubscribe command tells the server to stop sending messages for a particular subscription
+ * or set of subscriptions.
  *
  * For more details see: https://xrpl.org/unsubscribe.html
  */
 
-class UnsubscribeHandler {
+class UnsubscribeHandler : public rpc::HandlerFor<rpc::spec::handlers::unsubscribe::Input> {
     std::shared_ptr<feed::SubscriptionManagerInterface> subscriptions_;
 
 public:
     /**
      * @brief A struct to hold one order book
      */
-    struct OrderBook {
-        ripple::Book book;
-        bool both = false;
-    };
+    using OrderBook = rpc::spec::handlers::unsubscribe::OrderBook;
 
     /**
-     * @brief A struct to hold the input data for the command
+     * @brief A subscribable stream type.
      */
-    struct Input {
-        std::optional<std::vector<std::string>> accounts;
-        std::optional<std::vector<std::string>> streams;
-        std::optional<std::vector<std::string>> accountsProposed;
-        std::optional<std::vector<OrderBook>> books;
-    };
+    using StreamType = rpc::spec::handlers::unsubscribe::StreamType;
 
+    /**
+     * @brief The command has no output data
+     */
     using Output = VoidOutput;
+    /**
+     * @brief The result type of the command: either the Output or an error status
+     */
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -80,46 +54,45 @@ public:
     UnsubscribeHandler(std::shared_ptr<feed::SubscriptionManagerInterface> const& subscriptions);
 
     /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion);
-
-    /**
      * @brief Process the Unsubscribe command
      *
      * @param input The input data for the command
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     void
-    unsubscribeFromStreams(std::vector<std::string> const& streams, feed::SubscriberSharedPtr const& session) const;
+    unsubscribeFromStreams(
+        std::vector<StreamType> const& streams,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
     void
-    unsubscribeFromAccounts(std::vector<std::string> accounts, feed::SubscriberSharedPtr const& session) const;
+    unsubscribeFromAccounts(
+        std::vector<xrpl::AccountID> const& accounts,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
     void
-    unsubscribeFromProposedAccounts(std::vector<std::string> accountsProposed, feed::SubscriberSharedPtr const& session)
-        const;
+    unsubscribeFromProposedAccounts(
+        std::vector<xrpl::AccountID> const& accountsProposed,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
     void
-    unsubscribeFromBooks(std::vector<OrderBook> const& books, feed::SubscriberSharedPtr const& session) const;
+    unsubscribeFromBooks(
+        std::vector<OrderBook> const& books,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
-    /**
-     * @brief Convert a JSON object to an Input
-     *
-     * @param jv The JSON object to convert
-     * @return The Input object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
+    void
+    unsubscribeFromMPTIssuances(
+        std::vector<xrpl::MPTID> const& mptIssuanceIDs,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 };
 
 }  // namespace rpc

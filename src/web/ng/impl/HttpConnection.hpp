@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -26,6 +7,7 @@
 #include "web/ng/Request.hpp"
 #include "web/ng/Response.hpp"
 #include "web/ng/impl/Concepts.hpp"
+#include "web/ng/impl/SendingQueue.hpp"
 #include "web/ng/impl/WsConnection.hpp"
 
 #include <boost/asio/buffer.hpp>
@@ -44,6 +26,7 @@
 #include <boost/beast/websocket.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,9 +42,13 @@ public:
     isUpgradeRequested(boost::asio::yield_context yield) = 0;
 
     virtual std::expected<ConnectionPtr, Error>
-    upgrade(util::TagDecoratorFactory const& tagDecoratorFactory, boost::asio::yield_context yield) = 0;
+    upgrade(
+        util::TagDecoratorFactory const& tagDecoratorFactory,
+        size_t maxSendingQueueSize,
+        boost::asio::yield_context yield
+    ) = 0;
 
-    virtual std::optional<Error>
+    virtual std::expected<void, Error>
     sendRaw(
         boost::beast::http::response<boost::beast::http::string_body> response,
         boost::asio::yield_context yield
@@ -74,7 +61,11 @@ template <typename StreamType>
 class HttpConnection : public UpgradableConnection {
     StreamType stream_;
     std::optional<boost::beast::http::request<boost::beast::http::string_body>> request_;
-    std::chrono::steady_clock::duration timeout_{kDEFAULT_TIMEOUT};
+    std::chrono::steady_clock::duration timeout_{kDefaultTimeout};
+
+    using MessageType = boost::beast::http::response<boost::beast::http::string_body>;
+    SendingQueue<MessageType> sendingQueue_;
+
     bool closed_{false};
 
 public:
@@ -82,10 +73,19 @@ public:
         boost::asio::ip::tcp::socket socket,
         std::string ip,
         boost::beast::flat_buffer buffer,
-        util::TagDecoratorFactory const& tagDecoratorFactory
+        util::TagDecoratorFactory const& tagDecoratorFactory,
+        size_t maxSendingQueueSize
     )
         requires IsTcpStream<StreamType>
-        : UpgradableConnection(std::move(ip), std::move(buffer), tagDecoratorFactory), stream_{std::move(socket)}
+        : UpgradableConnection(std::move(ip), std::move(buffer), tagDecoratorFactory)
+        , stream_{std::move(socket)}
+        , sendingQueue_(
+              [this](MessageType const& message, auto&& yield) {
+                  boost::beast::get_lowest_layer(stream_).expires_after(timeout_);
+                  boost::beast::http::async_write(stream_, message, yield);
+              },
+              maxSendingQueueSize
+          )
     {
     }
 
@@ -94,46 +94,59 @@ public:
         std::string ip,
         boost::beast::flat_buffer buffer,
         boost::asio::ssl::context& sslCtx,
-        util::TagDecoratorFactory const& tagDecoratorFactory
+        util::TagDecoratorFactory const& tagDecoratorFactory,
+        size_t maxSendingQueueSize
     )
         requires IsSslTcpStream<StreamType>
         : UpgradableConnection(std::move(ip), std::move(buffer), tagDecoratorFactory)
         , stream_{std::move(socket), sslCtx}
+        , sendingQueue_(
+              [this](MessageType const& message, auto&& yield) {
+                  boost::beast::get_lowest_layer(stream_).expires_after(timeout_);
+                  boost::beast::http::async_write(stream_, message, yield);
+              },
+              maxSendingQueueSize
+          )
     {
     }
 
-    std::optional<Error>
+    HttpConnection(HttpConnection&& other) = delete;
+    HttpConnection&
+    operator=(HttpConnection&& other) = delete;
+    HttpConnection(HttpConnection const& other) = delete;
+    HttpConnection&
+    operator=(HttpConnection const& other) = delete;
+
+    std::expected<void, Error>
     sslHandshake(boost::asio::yield_context yield)
         requires IsSslTcpStream<StreamType>
     {
         boost::system::error_code error;
         boost::beast::get_lowest_layer(stream_).expires_after(timeout_);
-        auto const bytesUsed =
-            stream_.async_handshake(boost::asio::ssl::stream_base::server, buffer_.cdata(), yield[error]);
+        auto const bytesUsed = stream_.async_handshake(
+            boost::asio::ssl::stream_base::server, buffer_.cdata(), yield[error]
+        );
         if (error)
-            return error;
+            return std::unexpected{error};
 
         buffer_.consume(bytesUsed);
 
-        return std::nullopt;
+        return {};
     }
 
-    bool
+    [[nodiscard]] bool
     wasUpgraded() const override
     {
         return false;
     }
 
-    std::optional<Error>
-    sendRaw(boost::beast::http::response<boost::beast::http::string_body> response, boost::asio::yield_context yield)
-        override
+    std::expected<void, Error>
+    sendRaw(
+        boost::beast::http::response<boost::beast::http::string_body> response,
+        boost::asio::yield_context yield
+    ) override
     {
-        boost::system::error_code error;
-        boost::beast::get_lowest_layer(stream_).expires_after(timeout_);
-        boost::beast::http::async_write(stream_, response, yield[error]);
-        if (error)
-            return error;
-        return std::nullopt;
+        return sendingQueue_.send(std::move(response), yield);
     }
 
     void
@@ -142,7 +155,7 @@ public:
         timeout_ = newTimeout;
     }
 
-    std::optional<Error>
+    std::expected<void, Error>
     send(Response response, boost::asio::yield_context yield) override
     {
         auto httpResponse = std::move(response).intoHttpResponse();
@@ -153,7 +166,7 @@ public:
     receive(boost::asio::yield_context yield) override
     {
         if (request_.has_value()) {
-            Request result{std::move(request_).value()};
+            Request result{*std::move(request_)};
             request_.reset();
             return result;
         }
@@ -167,8 +180,8 @@ public:
     void
     close(boost::asio::yield_context yield) override
     {
-        // This is needed because calling async_shutdown() multiple times may lead to hanging coroutines.
-        // See WsConnection for more details.
+        // This is needed because calling async_shutdown() multiple times may lead to hanging
+        // coroutines. See WsConnection for more details.
         if (closed_)
             return;
 
@@ -193,11 +206,15 @@ public:
 
         request_ = std::move(expectedRequest).value();
 
-        return boost::beast::websocket::is_upgrade(request_.value());
+        return boost::beast::websocket::is_upgrade(*request_);
     }
 
     std::expected<ConnectionPtr, Error>
-    upgrade(util::TagDecoratorFactory const& tagDecoratorFactory, boost::asio::yield_context yield) override
+    upgrade(
+        util::TagDecoratorFactory const& tagDecoratorFactory,
+        size_t maxSendingQueueSize,
+        boost::asio::yield_context yield
+    ) override
     {
         ASSERT(request_.has_value(), "Request must be present to upgrade the connection");
 
@@ -205,8 +222,9 @@ public:
             std::move(stream_),
             std::move(ip_),
             std::move(buffer_),
-            std::move(request_).value(),
+            std::move(*request_),  // NOLINT(bugprone-unchecked-optional-access)
             tagDecoratorFactory,
+            maxSendingQueueSize,
             yield
         );
     }

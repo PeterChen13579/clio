@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "feed/SubscriptionManager.hpp"
 
 #include "data/Types.hpp"
@@ -28,6 +9,7 @@
 #include <xrpl/protocol/Book.h>
 #include <xrpl/protocol/Fees.h>
 #include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/UintTypes.h>
 
 #include <cstdint>
 #include <string>
@@ -48,7 +30,7 @@ SubscriptionManager::unsubBookChanges(SubscriberSharedPtr const& subscriber)
 
 void
 SubscriptionManager::pubBookChanges(
-    ripple::LedgerHeader const& lgrInfo,
+    xrpl::LedgerHeader const& lgrInfo,
     std::vector<data::TransactionAndMetadata> const& transactions
 )
 {
@@ -59,8 +41,9 @@ void
 SubscriptionManager::subProposedTransactions(SubscriberSharedPtr const& subscriber)
 {
     proposedTransactionFeed_.sub(subscriber);
-    // proposed_transactions subscribers not only receive the transaction json when it is proposed, but also the
-    // transaction json when it is validated. So the subscriber also subscribes to the transaction feed.
+    // proposed_transactions subscribers not only receive the transaction json when it is proposed,
+    // but also the transaction json when it is validated. So the subscriber also subscribes to the
+    // transaction feed.
     transactionFeed_.subProposed(subscriber);
 }
 
@@ -72,16 +55,23 @@ SubscriptionManager::unsubProposedTransactions(SubscriberSharedPtr const& subscr
 }
 
 void
-SubscriptionManager::subProposedAccount(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::subProposedAccount(
+    xrpl::AccountID const& account,
+    SubscriberSharedPtr const& subscriber
+)
 {
     proposedTransactionFeed_.sub(account, subscriber);
-    // Same as proposed_transactions subscribers, proposed_account subscribers also subscribe to the transaction feed to
-    // receive validated transaction feed. TransactionFeed class will filter out the sessions that have been sent to.
+    // Same as proposed_transactions subscribers, proposed_account subscribers also subscribe to the
+    // transaction feed to receive validated transaction feed. TransactionFeed class will filter out
+    // the sessions that have been sent to.
     transactionFeed_.subProposed(account, subscriber);
 }
 
 void
-SubscriptionManager::unsubProposedAccount(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::unsubProposedAccount(
+    xrpl::AccountID const& account,
+    SubscriberSharedPtr const& subscriber
+)
 {
     proposedTransactionFeed_.unsub(account, subscriber);
     transactionFeed_.unsubProposed(account, subscriber);
@@ -94,9 +84,12 @@ SubscriptionManager::forwardProposedTransaction(boost::json::object const& recei
 }
 
 boost::json::object
-SubscriptionManager::subLedger(boost::asio::yield_context yield, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::subLedger(
+    boost::asio::yield_context yield,
+    SubscriberSharedPtr const& subscriber
+)
 {
-    return ledgerFeed_.sub(yield, backend_, subscriber);
+    return ledgerFeed_.sub(yield, backend_, subscriber, networkID_);
 }
 
 void
@@ -107,13 +100,13 @@ SubscriptionManager::unsubLedger(SubscriberSharedPtr const& subscriber)
 
 void
 SubscriptionManager::pubLedger(
-    ripple::LedgerHeader const& lgrInfo,
-    ripple::Fees const& fees,
+    xrpl::LedgerHeader const& lgrInfo,
+    xrpl::Fees const& fees,
     std::string const& ledgerRange,
     std::uint32_t const txnCount
 )
 {
-    ledgerFeed_.pub(lgrInfo, fees, ledgerRange, txnCount);
+    ledgerFeed_.pub(lgrInfo, fees, ledgerRange, txnCount, networkID_);
 }
 
 void
@@ -165,31 +158,58 @@ SubscriptionManager::unsubTransactions(SubscriberSharedPtr const& subscriber)
 }
 
 void
-SubscriptionManager::subAccount(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::subAccount(
+    xrpl::AccountID const& account,
+    SubscriberSharedPtr const& subscriber
+)
 {
     transactionFeed_.sub(account, subscriber);
 }
 
 void
-SubscriptionManager::unsubAccount(ripple::AccountID const& account, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::unsubAccount(
+    xrpl::AccountID const& account,
+    SubscriberSharedPtr const& subscriber
+)
 {
     transactionFeed_.unsub(account, subscriber);
 }
 
 void
-SubscriptionManager::subBook(ripple::Book const& book, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::subBook(xrpl::Book const& book, SubscriberSharedPtr const& subscriber)
 {
     transactionFeed_.sub(book, subscriber);
 }
 
 void
-SubscriptionManager::unsubBook(ripple::Book const& book, SubscriberSharedPtr const& subscriber)
+SubscriptionManager::unsubBook(xrpl::Book const& book, SubscriberSharedPtr const& subscriber)
 {
     transactionFeed_.unsub(book, subscriber);
 }
 
 void
-SubscriptionManager::pubTransaction(data::TransactionAndMetadata const& txMeta, ripple::LedgerHeader const& lgrInfo)
+SubscriptionManager::subMPTIssuance(
+    xrpl::MPTID const& mptIssuanceID,
+    SubscriberSharedPtr const& subscriber
+)
+{
+    transactionFeed_.sub(mptIssuanceID, subscriber);
+}
+
+void
+SubscriptionManager::unsubMPTIssuance(
+    xrpl::MPTID const& mptIssuanceID,
+    SubscriberSharedPtr const& subscriber
+)
+{
+    transactionFeed_.unsub(mptIssuanceID, subscriber);
+}
+
+void
+SubscriptionManager::pubTransaction(
+    data::TransactionAndMetadata const& txMeta,
+    xrpl::LedgerHeader const& lgrInfo
+)
 {
     transactionFeed_.pub(txMeta, lgrInfo, backend_, amendmentCenter_, networkID_);
 }
@@ -206,6 +226,7 @@ SubscriptionManager::report() const
         {"account", transactionFeed_.accountSubCount()},
         {"accounts_proposed", proposedTransactionFeed_.accountSubCount()},
         {"books", transactionFeed_.bookSubCount()},
+        {"mpt_issuances", transactionFeed_.mptIssuanceSubCount()},
         {"book_changes", bookChangesFeed_.count()},
     };
 }

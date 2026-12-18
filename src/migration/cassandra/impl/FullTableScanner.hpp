@@ -1,37 +1,21 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
-#include "etl/ETLHelpers.hpp"
 #include "util/Assert.hpp"
+#include "util/ThreadSafeQueue.hpp"
 #include "util/async/AnyExecutionContext.hpp"
 #include "util/async/AnyOperation.hpp"
 #include "util/async/context/BasicExecutionContext.hpp"
 
 #include <boost/asio/spawn.hpp>
+#include <fmt/core.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <ranges>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace migration::cassandra::impl {
@@ -58,13 +42,14 @@ struct TokenRange {
  * @brief The concept for an adapter.
  */
 template <typename T>
-concept CanReadByTokenRange = requires(T obj, TokenRange const& range, boost::asio::yield_context yield) {
-    { obj.readByTokenRange(range, yield) } -> std::same_as<void>;
-};
+concept CanReadByTokenRange =
+    requires(T obj, TokenRange const& range, boost::asio::yield_context yield) {
+        { obj.readByTokenRange(range, yield) } -> std::same_as<void>;
+    };
 
 /**
- * @brief The full table scanner. It will split the full table scan into multiple ranges and read the data in given
- * executor.
+ * @brief The full table scanner. It will split the full table scan into multiple ranges and read
+ * the data in given executor.
  *
  * @tparam TableAdapter The table adapter type
  */
@@ -96,7 +81,8 @@ class FullTableScanner {
 
             for (std::int64_t i = 0; i < numRanges; ++i) {
                 int64_t const start = minValue + (i * rangeSize);
-                int64_t const end = (i == numRanges - 1) ? maxValue : start + static_cast<int64_t>(rangeSize) - 1;
+                int64_t const end =
+                    (i == numRanges - 1) ? maxValue : start + static_cast<int64_t>(rangeSize) - 1;
                 ranges.emplace_back(start, end);
             }
 
@@ -125,13 +111,13 @@ class FullTableScanner {
 
         tasks_.reserve(workerNum);
 
-        for ([[maybe_unused]] auto taskId : vs::iota(0u, workerNum))
+        for ([[maybe_unused]] auto const taskId : vs::iota(0u, workerNum))
             tasks_.push_back(spawnWorker());
     }
 
     util::async::AnyExecutionContext ctx_;
     std::size_t cursorsNum_;
-    etl::ThreadSafeQueue<TokenRange> queue_;
+    util::ThreadSafeQueue<TokenRange> queue_;
     std::vector<util::async::AnyOperation<void>> tasks_;
     TableAdapter reader_;
 
@@ -140,14 +126,15 @@ public:
      * @brief The full table scanner settings.
      */
     struct FullTableScannerSettings {
-        std::uint32_t ctxThreadsNum; /**< number of threads used in the execution context */
-        std::uint32_t jobsNum;       /**< number of coroutines to run, it is the number of concurrent database reads */
-        std::uint32_t cursorsPerJob; /**< number of cursors per coroutine */
+        std::uint32_t ctxThreadsNum;  ///< number of threads used in the execution context
+        std::uint32_t jobsNum;  ///< number of coroutines to run, it is the number of concurrent
+                                ///< database reads
+        std::uint32_t cursorsPerJob;  ///< number of cursors per coroutine
     };
 
     /**
-     * @brief Construct a new Full Table Scanner object, it will run in a sync or async context according to the
-     * parameter. The scan process will immediately start.
+     * @brief Construct a new Full Table Scanner object, it will run in a sync or async context
+     * according to the parameter. The scan process will immediately start.
      *
      * @tparam ExecutionContextType The execution context type
      * @param settings The full table scanner settings
@@ -161,7 +148,10 @@ public:
         , reader_{std::move(reader)}
     {
         ASSERT(settings.jobsNum > 0, "jobsNum for full table scanner must be greater than 0");
-        ASSERT(settings.cursorsPerJob > 0, "cursorsPerJob for full table scanner must be greater than 0");
+        ASSERT(
+            settings.cursorsPerJob > 0,
+            "cursorsPerJob for full table scanner must be greater than 0"
+        );
 
         auto const cursors = TokenRangesProvider{cursorsNum_}.getRanges();
         std::ranges::for_each(cursors, [this](auto const& cursor) { queue_.push(cursor); });
@@ -169,13 +159,33 @@ public:
     }
 
     /**
-     * @brief Wait for all workers to finish.
+     * @brief Wait once for all workers to finish, propagating any worker failure.
+     *
+     * Inspects each worker's result rather than discarding it, so a failed token-range read (or any
+     * exception thrown while scanning) surfaces here instead of being silently dropped. Every
+     * worker is awaited before throwing, so all are joined regardless of failure. This consumes the
+     * worker operations and must only be called once.
+     *
+     * @throws std::runtime_error if any worker reported an error, so the migration fails closed.
      */
     void
-    wait()
+    waitForAllAndThrowOnError()
     {
+        std::vector<std::string> errors;
         for (auto& task : tasks_) {
-            task.wait();
+            if (auto const result = task.get(); not result.has_value())
+                errors.push_back(result.error().message);
+        }
+
+        if (not errors.empty()) {
+            throw std::runtime_error(
+                fmt::format(
+                    "Full table scan failed: {} of {} workers reported errors; first error: {}",
+                    errors.size(),
+                    tasks_.size(),
+                    errors.front()
+                )
+            );
         }
     }
 };

@@ -1,39 +1,18 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
 #include "rpc/BookChangesHelper.hpp"
-#include "rpc/JS.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
 
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
-#include <xrpl/protocol/jss.h>
+#include <rpcspec/handlers/book_changes/Types.hpp>
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rpc {
@@ -41,9 +20,9 @@ namespace rpc {
 /**
  * @brief BookChangesHandler returns the order book changes for a given ledger.
  *
- * This API is not documented in the rippled API documentation.
+ * This API is not documented in the xrpld API documentation.
  */
-class BookChangesHandler {
+class BookChangesHandler : public rpc::HandlerFor<rpc::spec::handlers::book_changes::Input> {
     std::shared_ptr<BackendInterface> sharedPtrBackend_;
 
 public:
@@ -51,23 +30,19 @@ public:
      * @brief A struct to hold the output data of the command
      */
     struct Output {
-        std::string ledgerHash;
-        uint32_t ledgerIndex{};
-        uint32_t ledgerTime{};
+        std::string ledgerHash;  ///< Hash of the ledger the changes were computed for
+        uint32_t ledgerIndex{};  ///< Sequence of the ledger
+        uint32_t ledgerTime{};   ///< Close time of the ledger, in seconds since the Ripple epoch
+        /**
+         * @brief Order book changes caused by the ledger's transactions
+         */
         std::vector<BookChange> bookChanges;
-        bool validated = true;
+        bool validated = true;  ///< Whether the ledger is validated
     };
 
     /**
-     * @brief A struct to hold the input data for the command
-     *
-     * @note Clio does not implement `deletion_blockers_only`
+     * @brief The result type of the command: either the Output or an error status
      */
-    struct Input {
-        std::optional<std::string> ledgerHash;
-        std::optional<uint32_t> ledgerIndex;
-    };
-
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -75,25 +50,9 @@ public:
      *
      * @param sharedPtrBackend The backend to use
      */
-    BookChangesHandler(std::shared_ptr<BackendInterface> const& sharedPtrBackend) : sharedPtrBackend_(sharedPtrBackend)
+    BookChangesHandler(std::shared_ptr<BackendInterface> sharedPtrBackend)
+        : sharedPtrBackend_(std::move(sharedPtrBackend))
     {
-    }
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        static auto const kRPC_SPEC = RpcSpec{
-            {JS(ledger_hash), validation::CustomValidators::uint256HexStringValidator},
-            {JS(ledger_index), validation::CustomValidators::ledgerIndexValidator},
-        };
-
-        return kRPC_SPEC;
     }
 
     /**
@@ -103,8 +62,8 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     /**
@@ -115,15 +74,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert a JSON object to Input type
-     *
-     * @param jv The JSON object to convert
-     * @return Input parsed from the JSON object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 };
 
 }  // namespace rpc

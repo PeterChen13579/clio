@@ -1,29 +1,12 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "web/ng/Server.hpp"
 
 #include "util/Assert.hpp"
+#include "util/Spawn.hpp"
 #include "util/Taggable.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/config/ObjectView.hpp"
 #include "util/log/Logger.hpp"
+#include "web/ProxyIpResolver.hpp"
 #include "web/ng/Connection.hpp"
 #include "web/ng/MessageHandler.hpp"
 #include "web/ng/ProcessingPolicy.hpp"
@@ -44,7 +27,7 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
 #include <boost/system/system_error.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 
 #include <chrono>
 #include <cstddef>
@@ -119,7 +102,11 @@ detectSsl(boost::asio::ip::tcp::socket socket, boost::asio::yield_context yield)
     if (errorCode)
         return std::unexpected{fmt::format("Detector failed (detect): {}", errorCode.message())};
 
-    return SslDetectionResult{.socket = tcpStream.release_socket(), .isSsl = isSsl, .buffer = std::move(buffer)};
+    return SslDetectionResult{
+        .socket = tcpStream.release_socket(),
+        .isSsl = isSsl,
+        .buffer = std::move(buffer),
+    };
 }
 
 std::expected<impl::UpgradableConnectionPtr, std::optional<std::string>>
@@ -127,27 +114,35 @@ makeConnection(
     SslDetectionResult sslDetectionResult,
     std::optional<boost::asio::ssl::context>& sslContext,
     std::string ip,
-    util::TagDecoratorFactory& tagDecoratorFactory,
+    util::TagDecoratorFactory const& tagDecoratorFactory,
     Server::OnConnectCheck onConnectCheck,
+    size_t maxSendingQueueSize,
     boost::asio::yield_context yield
 )
 {
     impl::UpgradableConnectionPtr connection;
     if (sslDetectionResult.isSsl) {
-        if (not sslContext.has_value())
-            return std::unexpected{"Error creating a connection: SSL is not supported by this server"};
+        if (not sslContext.has_value()) {
+            return std::unexpected{
+                "Error creating a connection: SSL is not supported by this server"
+            };
+        }
 
         auto sslConnection = std::make_unique<impl::SslHttpConnection>(
             std::move(sslDetectionResult.socket),
             std::move(ip),
             std::move(sslDetectionResult.buffer),
             *sslContext,
-            tagDecoratorFactory
+            tagDecoratorFactory,
+            maxSendingQueueSize
         );
         sslConnection->setTimeout(std::chrono::seconds{10});
-        auto const maybeError = sslConnection->sslHandshake(yield);
-        if (maybeError.has_value())
-            return std::unexpected{fmt::format("SSL handshake error: {}", maybeError->message())};
+        auto const expectedSuccess = sslConnection->sslHandshake(yield);
+        if (not expectedSuccess.has_value()) {
+            return std::unexpected{
+                fmt::format("SSL handshake error: {}", expectedSuccess.error().message())
+            };
+        }
 
         connection = std::move(sslConnection);
     } else {
@@ -155,7 +150,8 @@ makeConnection(
             std::move(sslDetectionResult.socket),
             std::move(ip),
             std::move(sslDetectionResult.buffer),
-            tagDecoratorFactory
+            tagDecoratorFactory,
+            maxSendingQueueSize
         );
     }
 
@@ -171,23 +167,26 @@ makeConnection(
 std::expected<ConnectionPtr, std::string>
 tryUpgradeConnection(
     impl::UpgradableConnectionPtr connection,
-    util::TagDecoratorFactory& tagDecoratorFactory,
+    util::TagDecoratorFactory const& tagDecoratorFactory,
+    size_t maxSendingQueueSize,
     boost::asio::yield_context yield
 )
 {
     auto const expectedIsUpgrade = connection->isUpgradeRequested(yield);
     if (not expectedIsUpgrade.has_value()) {
-        return std::unexpected{
-            fmt::format("Error checking whether upgrade requested: {}", expectedIsUpgrade.error().message())
-        };
+        return std::unexpected{fmt::format(
+            "Error checking whether upgrade requested: {}", expectedIsUpgrade.error().message()
+        )};
     }
 
     if (*expectedIsUpgrade) {
-        auto expectedUpgradedConnection = connection->upgrade(tagDecoratorFactory, yield);
+        auto expectedUpgradedConnection =
+            connection->upgrade(tagDecoratorFactory, maxSendingQueueSize, yield);
         if (expectedUpgradedConnection.has_value())
             return std::move(expectedUpgradedConnection).value();
 
-        return std::unexpected{fmt::format("Error upgrading connection: {}", expectedUpgradedConnection.error().what())
+        return std::unexpected{
+            fmt::format("Error upgrading connection: {}", expectedUpgradedConnection.error().what())
         };
     }
 
@@ -203,16 +202,17 @@ Server::Server(
     ProcessingPolicy processingPolicy,
     std::optional<size_t> parallelRequestLimit,
     util::TagDecoratorFactory tagDecoratorFactory,
-    std::optional<size_t> maxSubscriptionSendQueueSize,
-    OnConnectCheck onConnectCheck,
-    OnDisconnectHook onDisconnectHook
+    ProxyIpResolver proxyIpResolver,
+    size_t maxSubscriptionSendQueueSize,
+    Hooks hooks
 )
     : ctx_{ctx}
     , sslContext_{std::move(sslContext)}
     , tagDecoratorFactory_{tagDecoratorFactory}
-    , connectionHandler_{processingPolicy, parallelRequestLimit, tagDecoratorFactory_, maxSubscriptionSendQueueSize, std::move(onDisconnectHook)}
+    , maxSubscriptionSendQueueSize_{maxSubscriptionSendQueueSize}
+    , connectionHandler_{processingPolicy, parallelRequestLimit, tagDecoratorFactory_, std::move(proxyIpResolver), std::move(hooks.onDisconnectHook), std::move(hooks.onIpChangeHook)}
     , endpoint_{std::move(endpoint)}
-    , onConnectCheck_{std::move(onConnectCheck)}
+    , onConnectCheck_{std::move(hooks.onConnectCheck)}
 {
 }
 
@@ -246,7 +246,7 @@ Server::run()
         return std::move(acceptor).error();
 
     running_ = true;
-    boost::asio::spawn(
+    util::spawn(
         ctx_.get(),
         [this, acceptor = std::move(acceptor).value()](boost::asio::yield_context yield) mutable {
             while (true) {
@@ -259,6 +259,8 @@ Server::run()
                     LOG(log_.debug()) << "Error accepting a connection: " << errorCode.what();
                     continue;
                 }
+
+                // Note: This was desigen to use `boost::asio::detached`
                 boost::asio::spawn(
                     ctx_.get(),
                     [this, socket = std::move(socket)](boost::asio::yield_context yield) mutable {
@@ -302,18 +304,21 @@ Server::handleConnection(boost::asio::ip::tcp::socket socket, boost::asio::yield
         std::move(ip).value(),
         tagDecoratorFactory_,
         onConnectCheck_,
+        maxSubscriptionSendQueueSize_,
         yield
     );
     if (not connectionExpected.has_value()) {
         if (connectionExpected.error().has_value()) {
-            LOG(log_.info()) << *connectionExpected.error();
+            LOG(
+                log_.info()
+            ) << *connectionExpected.error();  // NOLINT(bugprone-unchecked-optional-access)
         }
         return;
     }
     LOG(log_.trace()) << connectionExpected.value()->tag() << "Connection created";
 
     if (connectionHandler_.isStopping()) {
-        boost::asio::spawn(
+        util::spawn(
             ctx_.get(),
             [connection = std::move(connectionExpected).value()](boost::asio::yield_context yield) {
                 web::ng::impl::ConnectionHandler::stopConnection(*connection, yield);
@@ -322,15 +327,21 @@ Server::handleConnection(boost::asio::ip::tcp::socket socket, boost::asio::yield
         return;
     }
 
-    auto connection = tryUpgradeConnection(std::move(connectionExpected).value(), tagDecoratorFactory_, yield);
+    auto connection = tryUpgradeConnection(
+        std::move(connectionExpected).value(),
+        tagDecoratorFactory_,
+        maxSubscriptionSendQueueSize_,
+        yield
+    );
     if (not connection.has_value()) {
         LOG(log_.info()) << connection.error();
         return;
     }
 
-    boost::asio::spawn(
+    util::spawn(
         ctx_.get(),
-        [this, connection = std::move(connection).value()](boost::asio::yield_context yield) mutable {
+        [this,
+         connection = std::move(connection).value()](boost::asio::yield_context yield) mutable {
             connectionHandler_.processConnection(std::move(connection), yield);
         }
     );
@@ -340,6 +351,7 @@ std::expected<Server, std::string>
 makeServer(
     util::config::ClioConfigDefinition const& config,
     Server::OnConnectCheck onConnectCheck,
+    Server::OnIpChangeHook onIpChangeHook,
     Server::OnDisconnectHook onDisconnectHook,
     boost::asio::io_context& context
 )
@@ -363,10 +375,14 @@ makeServer(
     } else if (processingStrategyStr == "parallel") {
         parallelRequestLimit = serverConfig.maybeValue<size_t>("parallel_requests_limit");
     } else {
-        return std::unexpected{fmt::format("Invalid 'server.processing_strategy': {}", processingStrategyStr)};
+        return std::unexpected{
+            fmt::format("Invalid 'server.processing_strategy': {}", processingStrategyStr)
+        };
     }
 
     auto const maxSubscriptionSendQueueSize = serverConfig.get<size_t>("ws_max_sending_queue_size");
+
+    auto proxyIpResolver = ProxyIpResolver::fromConfig(config);
 
     return std::expected<Server, std::string>{
         std::in_place,
@@ -376,9 +392,13 @@ makeServer(
         processingPolicy,
         parallelRequestLimit,
         util::TagDecoratorFactory(config),
+        std::move(proxyIpResolver),
         maxSubscriptionSendQueueSize,
-        std::move(onConnectCheck),
-        std::move(onDisconnectHook)
+        Server::Hooks{
+            .onConnectCheck = std::move(onConnectCheck),
+            .onIpChangeHook = std::move(onIpChangeHook),
+            .onDisconnectHook = std::move(onDisconnectHook),
+        }
     };
 }
 

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 /** @file */
 #pragma once
 
@@ -27,18 +8,18 @@
 #include <boost/json/conversion.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
-#include <ripple/beast/utility/Zero.h>
-#include <ripple/protocol/IOUAmount.h>
-#include <ripple/protocol/Issue.h>
-#include <ripple/protocol/LedgerFormats.h>
-#include <ripple/protocol/LedgerHeader.h>
-#include <ripple/protocol/SField.h>
-#include <ripple/protocol/STAmount.h>
-#include <ripple/protocol/STObject.h>
-#include <ripple/protocol/STTx.h>
-#include <ripple/protocol/TxFormats.h>
-#include <ripple/protocol/XRPAmount.h>
-#include <ripple/protocol/jss.h>
+#include <xrpl/beast/utility/Zero.h>
+#include <xrpl/protocol/IOUAmount.h>
+#include <xrpl/protocol/Issue.h>
+#include <xrpl/protocol/LedgerFormats.h>
+#include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/SField.h>
+#include <xrpl/protocol/STAmount.h>
+#include <xrpl/protocol/STObject.h>
+#include <xrpl/protocol/STTx.h>
+#include <xrpl/protocol/TxFormats.h>
+#include <xrpl/protocol/XRPAmount.h>
+#include <xrpl/protocol/jss.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -56,13 +37,13 @@ namespace rpc {
  * @brief Represents an entry in the book_changes' changes array.
  */
 struct BookChange {
-    ripple::STAmount sideAVolume;
-    ripple::STAmount sideBVolume;
-    ripple::STAmount highRate;
-    ripple::STAmount lowRate;
-    ripple::STAmount openRate;
-    ripple::STAmount closeRate;
-    std::optional<ripple::uint256> domain;
+    xrpl::STAmount sideAVolume;           ///< Total volume traded on side A (currency_a)
+    xrpl::STAmount sideBVolume;           ///< Total volume traded on side B (currency_b)
+    xrpl::STAmount highRate;              ///< Highest exchange rate (A/B) seen in the ledger
+    xrpl::STAmount lowRate;               ///< Lowest exchange rate (A/B) seen in the ledger
+    xrpl::STAmount openRate;              ///< Exchange rate (A/B) of the first change in the ledger
+    xrpl::STAmount closeRate;             ///< Exchange rate (A/B) of the last change in the ledger
+    std::optional<xrpl::uint256> domain;  ///< Permissioned domain of the last changed offer, if any
 };
 
 /**
@@ -109,57 +90,61 @@ private:
 
     private:
         void
-        handleAffectedNode(ripple::STObject const& node)
+        handleAffectedNode(xrpl::STObject const& node)
         {
             auto const& metaType = node.getFName();
-            auto const nodeType = node.getFieldU16(ripple::sfLedgerEntryType);
+            auto const nodeType = node.getFieldU16(xrpl::sfLedgerEntryType);
 
-            // we only care about ripple::ltOFFER objects being modified or
+            // we only care about xrpl::ltOFFER objects being modified or
             // deleted
-            if (nodeType != ripple::ltOFFER || metaType == ripple::sfCreatedNode)
+            if (nodeType != xrpl::ltOFFER || metaType == xrpl::sfCreatedNode)
                 return;
 
             // if either FF or PF are missing we can't compute
             // but generally these are cancelled rather than crossed
             // so skipping them is consistent
-            if (!node.isFieldPresent(ripple::sfFinalFields) || !node.isFieldPresent(ripple::sfPreviousFields))
+            if (!node.isFieldPresent(xrpl::sfFinalFields) ||
+                !node.isFieldPresent(xrpl::sfPreviousFields))
                 return;
 
-            auto const& finalFields = node.peekAtField(ripple::sfFinalFields).downcast<ripple::STObject>();
-            auto const& previousFields = node.peekAtField(ripple::sfPreviousFields).downcast<ripple::STObject>();
+            auto const& finalFields =
+                node.peekAtField(xrpl::sfFinalFields).downcast<xrpl::STObject>();
+            auto const& previousFields =
+                node.peekAtField(xrpl::sfPreviousFields).downcast<xrpl::STObject>();
 
             // defensive case that should never be hit
-            if (!finalFields.isFieldPresent(ripple::sfTakerGets) || !finalFields.isFieldPresent(ripple::sfTakerPays) ||
-                !previousFields.isFieldPresent(ripple::sfTakerGets) ||
-                !previousFields.isFieldPresent(ripple::sfTakerPays))
+            if (!finalFields.isFieldPresent(xrpl::sfTakerGets) ||
+                !finalFields.isFieldPresent(xrpl::sfTakerPays) ||
+                !previousFields.isFieldPresent(xrpl::sfTakerGets) ||
+                !previousFields.isFieldPresent(xrpl::sfTakerPays))
                 return;
 
             // filter out any offers deleted by explicit offer cancels
-            if (metaType == ripple::sfDeletedNode && offerCancel_ &&
-                finalFields.getFieldU32(ripple::sfSequence) == *offerCancel_)
+            if (metaType == xrpl::sfDeletedNode && offerCancel_ &&
+                finalFields.getFieldU32(xrpl::sfSequence) == *offerCancel_)
                 return;
 
             // compute the difference in gets and pays actually
             // affected onto the offer
-            auto const deltaGets =
-                finalFields.getFieldAmount(ripple::sfTakerGets) - previousFields.getFieldAmount(ripple::sfTakerGets);
-            auto const deltaPays =
-                finalFields.getFieldAmount(ripple::sfTakerPays) - previousFields.getFieldAmount(ripple::sfTakerPays);
+            auto const deltaGets = finalFields.getFieldAmount(xrpl::sfTakerGets) -
+                previousFields.getFieldAmount(xrpl::sfTakerGets);
+            auto const deltaPays = finalFields.getFieldAmount(xrpl::sfTakerPays) -
+                previousFields.getFieldAmount(xrpl::sfTakerPays);
 
-            transformAndStore(deltaGets, deltaPays, finalFields[~ripple::sfDomainID]);
+            transformAndStore(deltaGets, deltaPays, finalFields[~xrpl::sfDomainID]);
         }
 
         void
         transformAndStore(
-            ripple::STAmount const& deltaGets,
-            ripple::STAmount const& deltaPays,
-            std::optional<ripple::uint256> const& domain
+            xrpl::STAmount const& deltaGets,
+            xrpl::STAmount const& deltaPays,
+            std::optional<xrpl::uint256> const& domain
         )
         {
-            auto const g = to_string(deltaGets.issue());
-            auto const p = to_string(deltaPays.issue());
+            auto const g = to_string(deltaGets.get<xrpl::Issue>());
+            auto const p = to_string(deltaPays.get<xrpl::Issue>());
 
-            auto const noswap = [&]() {
+            auto const noswap = [&] {
                 if (isXRP(deltaGets))
                     return true;
                 return isXRP(deltaPays) ? false : (g < p);
@@ -169,15 +154,15 @@ private:
             auto second = noswap ? deltaPays : deltaGets;
 
             // defensively programmed, should (probably) never happen
-            if (second == beast::zero)
+            if (second == beast::kZero)
                 return;
 
-            auto const rate = divide(first, second, ripple::noIssue());
+            auto const rate = divide(first, second, xrpl::noIssue());
 
-            if (first < beast::zero)
+            if (first < beast::kZero)
                 first = -first;
 
-            if (second < beast::zero)
+            if (second < beast::kZero)
                 second = -second;
 
             auto const key = noswap ? (g + '|' + p) : (p + '|' + g);
@@ -212,24 +197,24 @@ private:
         handleBookChange(data::TransactionAndMetadata const& blob)
         {
             auto const [tx, meta] = rpc::deserializeTxPlusMeta(blob);
-            if (!tx || !meta || !tx->isFieldPresent(ripple::sfTransactionType))
+            if (!tx || !meta || !tx->isFieldPresent(xrpl::sfTransactionType))
                 return;
 
             offerCancel_ = shouldCancelOffer(tx);
-            for (auto const& node : meta->getFieldArray(ripple::sfAffectedNodes))
+            for (auto const& node : meta->getFieldArray(xrpl::sfAffectedNodes))
                 handleAffectedNode(node);
         }
 
         static std::optional<uint32_t>
-        shouldCancelOffer(std::shared_ptr<ripple::STTx const> const& tx)
+        shouldCancelOffer(std::shared_ptr<xrpl::STTx const> const& tx)
         {
-            switch (tx->getFieldU16(ripple::sfTransactionType)) {
+            switch (tx->getFieldU16(xrpl::sfTransactionType)) {
                 // in future if any other ways emerge to cancel an offer
                 // this switch makes them easy to add
-                case ripple::ttOFFER_CANCEL:
-                case ripple::ttOFFER_CREATE:
-                    if (tx->isFieldPresent(ripple::sfOfferSequence))
-                        return tx->getFieldU32(ripple::sfOfferSequence);
+                case xrpl::ttOFFER_CANCEL:
+                case xrpl::ttOFFER_CREATE:
+                    if (tx->isFieldPresent(xrpl::sfOfferSequence))
+                        return tx->getFieldU32(xrpl::sfOfferSequence);
                     [[fallthrough]];
                 default:
                     return std::nullopt;
@@ -247,12 +232,12 @@ private:
 inline void
 tag_invoke(boost::json::value_from_tag, boost::json::value& jv, BookChange const& change)
 {
-    auto amountStr = [](ripple::STAmount const& amount) -> std::string {
+    auto const amountStr = [](xrpl::STAmount const& amount) -> std::string {
         return isXRP(amount) ? to_string(amount.xrp()) : to_string(amount.iou());
     };
 
-    auto currencyStr = [](ripple::STAmount const& amount) -> std::string {
-        return isXRP(amount) ? "XRP_drops" : to_string(amount.issue());
+    auto const currencyStr = [](xrpl::STAmount const& amount) -> std::string {
+        return isXRP(amount) ? "XRP_drops" : to_string(amount.get<xrpl::Issue>());
     };
 
     jv = {
@@ -267,7 +252,7 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, BookChange const
     };
 
     if (change.domain.has_value())
-        jv.as_object()[JS(domain)] = ripple::to_string(*change.domain);
+        jv.as_object()[JS(domain)] = xrpl::to_string(*change.domain);
 }
 
 /**
@@ -278,6 +263,9 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, BookChange const
  * @return The book changes
  */
 [[nodiscard]] boost::json::object
-computeBookChanges(ripple::LedgerHeader const& lgrInfo, std::vector<data::TransactionAndMetadata> const& transactions);
+computeBookChanges(
+    xrpl::LedgerHeader const& lgrInfo,
+    std::vector<data::TransactionAndMetadata> const& transactions
+);
 
 }  // namespace rpc

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2025, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/RPCCenter.hpp"
 
 #include <string_view>
@@ -29,12 +10,14 @@ namespace {
 std::unordered_set<std::string_view> const&
 handledRpcs()
 {
-    static std::unordered_set<std::string_view> const kHANDLED_RPCS = {
+    static std::unordered_set<std::string_view> const kHandledRpcs = {
         // clang-format off
         "account_channels",
         "account_currencies",
         "account_info",
         "account_lines",
+        "account_mptoken_issuances",
+        "account_mptokens",
         "account_nfts",
         "account_objects",
         "account_offers",
@@ -52,6 +35,7 @@ handledRpcs()
         "ledger_index",
         "ledger_range",
         "mpt_holders",
+        "mptoken_issuance_history",
         "nfts_by_issuer",
         "nft_history",
         "nft_buy_offers",
@@ -69,13 +53,13 @@ handledRpcs()
         "version",
         // clang-format on
     };
-    return kHANDLED_RPCS;
+    return kHandledRpcs;
 }
 
 std::unordered_set<std::string_view> const&
 forwardedRpcs()
 {
-    static std::unordered_set<std::string_view> const kFORWARDED_RPCS = {
+    static std::unordered_set<std::string_view> const kForwardedRpcs = {
         "server_definitions",
         "server_state",
         "submit",
@@ -88,9 +72,9 @@ forwardedRpcs()
         "channel_authorize",
         "channel_verify",
         "simulate",
-        "batch"
+        "batch",
     };
-    return kFORWARDED_RPCS;
+    return kForwardedRpcs;
 }
 
 }  // namespace

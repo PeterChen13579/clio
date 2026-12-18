@@ -1,26 +1,8 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 /** @file */
 #pragma once
 
 #include "util/Assert.hpp"
+#include "util/MPTIssuanceUtils.hpp"
 
 #include <boost/container/flat_set.hpp>
 #include <xrpl/basics/Blob.h>
@@ -38,15 +20,16 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 /**
  * @brief Struct used to keep track of what to write to account_transactions/account_tx tables.
  */
 struct AccountTransactionsData {
-    boost::container::flat_set<ripple::AccountID> accounts;
-    std::uint32_t ledgerSequence{};
-    std::uint32_t transactionIndex{};
-    ripple::uint256 txHash;
+    boost::container::flat_set<xrpl::AccountID> accounts;  ///< Accounts affected by the transaction
+    std::uint32_t ledgerSequence{};    ///< Sequence of the ledger containing the transaction
+    std::uint32_t transactionIndex{};  ///< Index of the transaction within its ledger
+    xrpl::uint256 txHash;              ///< Hash of the transaction
 
     /**
      * @brief Construct a new AccountTransactionsData object
@@ -54,7 +37,7 @@ struct AccountTransactionsData {
      * @param meta The transaction metadata
      * @param txHash The transaction hash
      */
-    AccountTransactionsData(ripple::TxMeta const& meta, ripple::uint256 const& txHash)
+    AccountTransactionsData(xrpl::TxMeta const& meta, xrpl::uint256 const& txHash)
         : accounts(meta.getAffectedAccounts())
         , ledgerSequence(meta.getLgrSeq())
         , transactionIndex(meta.getIndex())
@@ -71,10 +54,10 @@ struct AccountTransactionsData {
  * Gets written to nf_token_transactions table and the like.
  */
 struct NFTTransactionsData {
-    ripple::uint256 tokenID;
-    std::uint32_t ledgerSequence;
-    std::uint32_t transactionIndex;
-    ripple::uint256 txHash;
+    xrpl::uint256 tokenID;           ///< ID of the NFT affected by the transaction
+    std::uint32_t ledgerSequence;    ///< Sequence of the ledger containing the transaction
+    std::uint32_t transactionIndex;  ///< Index of the transaction within its ledger
+    xrpl::uint256 txHash;            ///< Hash of the transaction
 
     /**
      * @brief Construct a new NFTTransactionsData object
@@ -83,8 +66,15 @@ struct NFTTransactionsData {
      * @param meta The transaction metadata
      * @param txHash The transaction hash
      */
-    NFTTransactionsData(ripple::uint256 const& tokenID, ripple::TxMeta const& meta, ripple::uint256 const& txHash)
-        : tokenID(tokenID), ledgerSequence(meta.getLgrSeq()), transactionIndex(meta.getIndex()), txHash(txHash)
+    NFTTransactionsData(
+        xrpl::uint256 const& tokenID,
+        xrpl::TxMeta const& meta,
+        xrpl::uint256 const& txHash
+    )
+        : tokenID(tokenID)
+        , ledgerSequence(meta.getLgrSeq())
+        , transactionIndex(meta.getIndex())
+        , txHash(txHash)
     {
     }
 };
@@ -94,27 +84,30 @@ struct NFTTransactionsData {
  *
  * Gets written to nf_tokens table and the like.
  *
- * The transaction index is only stored because we want to store only the final state of an NFT per ledger.
- * Since we pull this from transactions we keep track of which tx index created this so we can de-duplicate, as it is
- * possible for one ledger to have multiple txs that change the state of the same NFT.
+ * The transaction index is only stored because we want to store only the final state of an NFT per
+ * ledger. Since we pull this from transactions we keep track of which tx index created this so we
+ * can de-duplicate, as it is possible for one ledger to have multiple txs that change the state of
+ * the same NFT.
  *
- * We only set the uri if this is a mint tx, or if we are loading initial state from NFTokenPage objects.
+ * We only set the uri if this is a mint tx, or if we are loading initial state from NFTokenPage
+ * objects.
  */
 struct NFTsData {
-    ripple::uint256 tokenID;
-    std::uint32_t ledgerSequence;
-    std::optional<std::uint32_t> transactionIndex;
-    ripple::AccountID owner;
-    std::optional<ripple::Blob> uri;
-    bool isBurned = false;
-    bool onlyUriChanged = false;  // Whether only the URI was changed
+    xrpl::uint256 tokenID;                          ///< ID of the NFT
+    std::uint32_t ledgerSequence;                   ///< Ledger sequence of this NFT state
+    std::optional<std::uint32_t> transactionIndex;  ///< Index of the tx producing this state
+    xrpl::AccountID owner;                          ///< Owner in this record; unset if URI-only
+    std::optional<xrpl::Blob> uri;                  ///< URI of the NFT, if recorded
+    bool isBurned = false;                          ///< Whether the NFT has been burned
+    bool onlyUriChanged = false;                    ///< Whether only the URI was changed
 
     /**
      * @brief Construct a new NFTsData object
      *
      * @note This constructor is used when parsing an NFTokenMint tx
-     * Unfortunately because of the extreme edge case of being able to re-mint an NFT with the same ID, we must
-     * explicitly record a null URI. For this reason, we _always_ write this field as a result of this tx.
+     * Unfortunately because of the extreme edge case of being able to re-mint an NFT with the same
+     * ID, we must explicitly record a null URI. For this reason, we _always_ write this field as a
+     * result of this tx.
      *
      * @param tokenID The token ID
      * @param owner The owner
@@ -122,12 +115,16 @@ struct NFTsData {
      * @param meta The transaction metadata
      */
     NFTsData(
-        ripple::uint256 const& tokenID,
-        ripple::AccountID const& owner,
-        ripple::Blob const& uri,
-        ripple::TxMeta const& meta
+        xrpl::uint256 const& tokenID,
+        xrpl::AccountID const& owner,
+        xrpl::Blob const& uri,
+        xrpl::TxMeta const& meta
     )
-        : tokenID(tokenID), ledgerSequence(meta.getLgrSeq()), transactionIndex(meta.getIndex()), owner(owner), uri(uri)
+        : tokenID(tokenID)
+        , ledgerSequence(meta.getLgrSeq())
+        , transactionIndex(meta.getIndex())
+        , owner(owner)
+        , uri(uri)
     {
     }
 
@@ -141,7 +138,12 @@ struct NFTsData {
      * @param meta The transaction metadata
      * @param isBurned Whether the NFT is burned
      */
-    NFTsData(ripple::uint256 const& tokenID, ripple::AccountID const& owner, ripple::TxMeta const& meta, bool isBurned)
+    NFTsData(
+        xrpl::uint256 const& tokenID,
+        xrpl::AccountID const& owner,
+        xrpl::TxMeta const& meta,
+        bool isBurned
+    )
         : tokenID(tokenID)
         , ledgerSequence(meta.getLgrSeq())
         , transactionIndex(meta.getIndex())
@@ -154,8 +156,9 @@ struct NFTsData {
      * @brief Construct a new NFTsData object
      *
      * @note This constructor is used when parsing an NFTokenPage directly from ledger state.
-     * Unfortunately because of the extreme edge case of being able to re-mint an NFT with the same ID, we must
-     * explicitly record a null URI. For this reason, we _always_ write this field as a result of this tx.
+     * Unfortunately because of the extreme edge case of being able to re-mint an NFT with the same
+     * ID, we must explicitly record a null URI. For this reason, we _always_ write this field as a
+     * result of this tx.
      *
      * @param tokenID The token ID
      * @param ledgerSequence The ledger sequence
@@ -163,10 +166,10 @@ struct NFTsData {
      * @param uri The URI
      */
     NFTsData(
-        ripple::uint256 const& tokenID,
+        xrpl::uint256 const& tokenID,
         std::uint32_t const ledgerSequence,
-        ripple::AccountID const& owner,
-        ripple::Blob const& uri
+        xrpl::AccountID const& owner,
+        xrpl::Blob const& uri
     )
         : tokenID(tokenID), ledgerSequence(ledgerSequence), owner(owner), uri(uri)
     {
@@ -180,7 +183,7 @@ struct NFTsData {
      * @param uri The new URI
      *
      */
-    NFTsData(ripple::uint256 const& tokenID, ripple::TxMeta const& meta, ripple::Blob const& uri)
+    NFTsData(xrpl::uint256 const& tokenID, xrpl::TxMeta const& meta, xrpl::Blob const& uri)
         : tokenID(tokenID)
         , ledgerSequence(meta.getLgrSeq())
         , transactionIndex(meta.getIndex())
@@ -194,46 +197,71 @@ struct NFTsData {
  * @brief Represents an MPT and holder pair
  */
 struct MPTHolderData {
-    ripple::uint192 mptID;
-    ripple::AccountID holder;
+    xrpl::uint192 mptID;     ///< ID of the MPToken issuance
+    xrpl::AccountID holder;  ///< Account holding the MPToken
 };
 
 /**
- * @brief Check whether the supplied object is an offer.
+ * @brief Represents a transaction link for an MPTokenIssuance.
  *
- * @param object The object to check
- * @return true if the object is an offer; false otherwise
+ * @note Writing one of these records inserts into two tables:
+ * mptoken_issuance_transactions and account_mptoken_issuance_transactions.
  */
-template <typename T>
-inline bool
-isOffer(T const& object)
-{
-    static constexpr short kOFFER_OFFSET = 0x006f;
-    static constexpr short kSHIFT = 8;
+struct MPTokenIssuanceTransactionsData {
+    xrpl::uint192 mptIssuanceID;                           ///< ID of the affected MPToken issuance
+    boost::container::flat_set<xrpl::AccountID> accounts;  ///< Accounts affected by the transaction
+    std::uint32_t ledgerSequence{};    ///< Sequence of the ledger containing the transaction
+    std::uint32_t transactionIndex{};  ///< Index of the transaction within its ledger
+    xrpl::uint256 txHash;              ///< Hash of the transaction
 
-    short offerBytes = (object[1] << kSHIFT) | object[2];
-    return offerBytes == kOFFER_OFFSET;
-}
+    bool
+    operator==(MPTokenIssuanceTransactionsData const&) const = default;
+};
 
 /**
- * @brief Check whether the supplied hex represents an offer object.
+ * @brief Build the MPT issuance transaction index records for a transaction.
  *
- * @param object The object to check
- * @return true if the object is an offer; false otherwise
+ * @note Produces one record per issuance; every record carries the same set of accounts affected
+ * by the transaction.
+ *
+ * @param issuanceIDs The issuances the transaction references, see
+ * util::getMPTokenIssuanceIDsFromTx.
+ * @param txMeta Transaction metadata.
+ * @param txHash Hash of the transaction.
+ * @return One record per issuance ID; empty if issuanceIDs is empty.
  */
-template <typename T>
-inline bool
-isOfferHex(T const& object)
+inline std::vector<MPTokenIssuanceTransactionsData>
+makeMPTokenIssuanceTransactionsData(
+    util::MPTokenIssuanceIDs const& issuanceIDs,
+    xrpl::TxMeta const& txMeta,
+    xrpl::uint256 const& txHash
+)
 {
-    auto blob = ripple::strUnHex(4, object.begin(), object.begin() + 4);
-    if (blob)
-        return isOffer(*blob);
-    return false;
+    if (issuanceIDs.empty())
+        return {};
+
+    auto const accounts = txMeta.getAffectedAccounts();
+
+    std::vector<MPTokenIssuanceTransactionsData> result;
+    result.reserve(issuanceIDs.size());
+    for (auto const& issuanceID : issuanceIDs) {
+        result.push_back(
+            MPTokenIssuanceTransactionsData{
+                .mptIssuanceID = issuanceID,
+                .accounts = accounts,
+                .ledgerSequence = txMeta.getLgrSeq(),
+                .transactionIndex = txMeta.getIndex(),
+                .txHash = txHash,
+            }
+        );
+    }
+    return result;
 }
 
 /**
  * @brief Check whether the supplied object is a dir node.
  *
+ * @tparam T A contiguous byte container type (e.g. xrpl::Blob)
  * @param object The object to check
  * @return true if the object is a dir node; false otherwise
  */
@@ -241,14 +269,20 @@ template <typename T>
 inline bool
 isDirNode(T const& object)
 {
-    static constexpr short kDIR_NODE_SPACE_KEY = 0x0064;
+    static constexpr auto kMinSizeRequired = 3;
+    if (std::size(object) < kMinSizeRequired)
+        return false;
+
+    static constexpr short kDirNodeSpaceKey = 0x0064;
     short const spaceKey = (object.data()[1] << 8) | object.data()[2];
-    return spaceKey == kDIR_NODE_SPACE_KEY;
+    return spaceKey == kDirNodeSpaceKey;
 }
 
 /**
  * @brief Check whether the supplied object is a book dir.
  *
+ * @tparam T The key type (e.g. xrpl::uint256)
+ * @tparam R A contiguous byte container type holding the serialized object (e.g. xrpl::Blob)
  * @param key The key into the object
  * @param object The object to check
  * @return true if the object is a book dir; false otherwise
@@ -260,59 +294,45 @@ isBookDir(T const& key, R const& object)
     if (!isDirNode(object))
         return false;
 
-    ripple::STLedgerEntry const sle{ripple::SerialIter{object.data(), object.size()}, key};
-    return !sle[~ripple::sfOwner].has_value();
-}
-
-/**
- * @brief Get the book out of an offer object.
- *
- * @param offer The offer to get the book for
- * @return Book as ripple::uint256
- */
-template <typename T>
-inline ripple::uint256
-getBook(T const& offer)
-{
-    ripple::SerialIter it{offer.data(), offer.size()};
-    ripple::SLE const sle{it, {}};
-    ripple::uint256 book = sle.getFieldH256(ripple::sfBookDirectory);
-
-    return book;
+    xrpl::STLedgerEntry const sle{xrpl::SerialIter{object.data(), object.size()}, key};
+    return !sle[~xrpl::sfOwner].has_value();
 }
 
 /**
  * @brief Get the book base.
  *
+ * @tparam T A 32-byte key type (e.g. xrpl::uint256)
  * @param key The key to get the book base out of
- * @return Book base as ripple::uint256
+ * @return Book base as xrpl::uint256
  */
 template <typename T>
-inline ripple::uint256
+inline xrpl::uint256
 getBookBase(T const& key)
 {
-    static constexpr size_t kEY_SIZE = 24;
+    static constexpr size_t kEySize = 24;
 
-    ASSERT(key.size() == ripple::uint256::size(), "Invalid key size {}", key.size());
+    ASSERT(key.size() == xrpl::uint256::size(), "Invalid key size {}", key.size());
 
-    ripple::uint256 ret;
-    for (size_t i = 0; i < kEY_SIZE; ++i)
+    xrpl::uint256 ret;
+    for (size_t i = 0; i < kEySize; ++i)
         ret.data()[i] = key.data()[i];
 
     return ret;
 }
 
 /**
- * @brief Stringify a ripple::uint256.
+ * @brief Stringify a xrpl::uint256.
  *
  * @param input The input value
  * @return The input value as a string
  */
 inline std::string
-uint256ToString(ripple::uint256 const& input)
+uint256ToString(xrpl::uint256 const& input)
 {
-    return {reinterpret_cast<char const*>(input.data()), ripple::uint256::size()};
+    return {reinterpret_cast<char const*>(input.data()), xrpl::uint256::size()};
 }
 
-/** @brief The ripple epoch start timestamp. Midnight on 1st January 2000. */
-static constexpr std::uint32_t kRIPPLE_EPOCH_START = 946684800;
+/**
+ * @brief The ripple epoch start timestamp. Midnight on 1st January 2000.
+ */
+static constexpr std::uint32_t kRippleEpochStart = 946684800;

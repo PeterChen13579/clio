@@ -1,28 +1,11 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/common/Types.hpp"
 #include "rpc/handlers/AMMInfo.hpp"
 #include "rpc/handlers/AccountChannels.hpp"
 #include "rpc/handlers/AccountCurrencies.hpp"
 #include "rpc/handlers/AccountInfo.hpp"
 #include "rpc/handlers/AccountLines.hpp"
+#include "rpc/handlers/AccountMPTokenIssuances.hpp"
+#include "rpc/handlers/AccountMPTokens.hpp"
 #include "rpc/handlers/AccountNFTs.hpp"
 #include "rpc/handlers/AccountObjects.hpp"
 #include "rpc/handlers/AccountOffers.hpp"
@@ -61,10 +44,10 @@
 #include "web/SubscriptionContextInterface.hpp"
 
 #include <boost/asio/spawn.hpp>
-#include <fmt/core.h>
 #include <gtest/gtest.h>
-#include <xrpl/protocol/AccountID.h>
+#include <xrpl/basics/base_uint.h>
 #include <xrpl/protocol/Book.h>
+#include <xrpl/protocol/Issue.h>
 #include <xrpl/protocol/UintTypes.h>
 
 #include <memory>
@@ -75,18 +58,20 @@ using ::testing::Types;
 using namespace rpc;
 using TestServerInfoHandler = BaseServerInfoHandler<MockCounters>;
 
-static constexpr auto kINDEX1 = "05FB0EB4B899F056FA095537C5817163801F544BAFCEA39C995D76DB4D16F9DD";
-static constexpr auto kAMM_ACCOUNT = "rLcS7XL6nxRAi7JcbJcn1Na179oF3vdfbh";
-static constexpr auto kACCOUNT = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
-static constexpr auto kNFT_ID = "00010000A7CAD27B688D14BA1A9FA5366554D6ADCF9CE0875B974D9F00000004";
-static constexpr auto kCURRENCY = "0158415500000000C1F76FF6ECB0BAC600000000";
-static constexpr auto kVAULT_ID = "61B03A6F8CEBD3AF9D8F696C3D0A9A9F0493B34BF6B5D93CF0BC009E6BA75303";
+static constexpr auto kIndex1 = "05FB0EB4B899F056FA095537C5817163801F544BAFCEA39C995D76DB4D16F9DD";
+static constexpr auto kAmmAccount = "rLcS7XL6nxRAi7JcbJcn1Na179oF3vdfbh";
+static constexpr auto kAccount = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+static constexpr auto kNftId = "00010000A7CAD27B688D14BA1A9FA5366554D6ADCF9CE0875B974D9F00000004";
+static constexpr auto kCurrency = "0158415500000000C1F76FF6ECB0BAC600000000";
+static constexpr auto kVaultId = "61B03A6F8CEBD3AF9D8F696C3D0A9A9F0493B34BF6B5D93CF0BC009E6BA75303";
 
 using AnyHandlerType = Types<
     AccountChannelsHandler,
     AccountCurrenciesHandler,
     AccountInfoHandler,
     AccountLinesHandler,
+    AccountMPTokenIssuancesHandler,
+    AccountMPTokensHandler,
     AccountNFTsHandler,
     AccountObjectsHandler,
     AccountOffersHandler,
@@ -122,9 +107,13 @@ struct AllHandlersAssertTest : common::util::WithMockAssert,
                                testing::WithParamInterface<std::string> {
     AllHandlersAssertTest() : handler_{initHandler()}
     {
-        ASSERT(mockAmendmentCenterPtr_.amendmentCenterMock != nullptr, "mockAmendmentCenterPtr is not initialized.");
         ASSERT(
-            mockSubscriptionManagerPtr_.subscriptionManagerMock != nullptr, "mockSubscriptionPtr is not initialized"
+            mockAmendmentCenterPtr_.amendmentCenterMock != nullptr,
+            "mockAmendmentCenterPtr is not initialized."
+        );
+        ASSERT(
+            mockSubscriptionManagerPtr_.subscriptionManagerMock != nullptr,
+            "mockSubscriptionPtr is not initialized"
         );
     }
 
@@ -139,12 +128,20 @@ private:
     HandlerType
     initHandler()
     {
-        if constexpr (std::is_same_v<HandlerType, AccountInfoHandler> || std::is_same_v<HandlerType, AMMInfoHandler> ||
-                      std::is_same_v<HandlerType, LedgerHandler> || std::is_same_v<HandlerType, BookOffersHandler> ||
-                      std::is_same_v<HandlerType, FeatureHandler>) {
+        if constexpr (
+            std::is_same_v<HandlerType, AccountInfoHandler> ||
+            std::is_same_v<HandlerType, AMMInfoHandler> ||
+            std::is_same_v<HandlerType, LedgerHandler> ||
+            std::is_same_v<HandlerType, BookOffersHandler> ||
+            std::is_same_v<HandlerType, FeatureHandler>
+        ) {
             return HandlerType{this->backend_, this->mockAmendmentCenterPtr_};
         } else if constexpr (std::is_same_v<HandlerType, SubscribeHandler>) {
-            return HandlerType{this->backend_, this->mockAmendmentCenterPtr_, this->mockSubscriptionManagerPtr_};
+            return HandlerType{
+                this->backend_,
+                this->mockAmendmentCenterPtr_,
+                this->mockSubscriptionManagerPtr_,
+            };
         } else if constexpr (std::is_same_v<HandlerType, AccountTxHandler>) {
             return HandlerType{this->backend_, mockETLServicePtr_};
         } else if constexpr (std::is_same_v<HandlerType, TestServerInfoHandler>) {
@@ -153,7 +150,7 @@ private:
                 this->mockSubscriptionManagerPtr_,
                 mockLoadBalancerPtr_,
                 mockETLServicePtr_,
-                *mockCountersPtr_
+                *mockCountersPtr_,
             };
         } else {
             return HandlerType{this->backend_};
@@ -174,8 +171,7 @@ AccountInfoHandler::Input
 createInput<AccountInfoHandler>()
 {
     AccountInfoHandler::Input input{};
-    input.account = kACCOUNT;
-    input.ident = "asdf";
+    input.account = getAccountIdWithString(kAccount);
     return input;
 }
 
@@ -184,7 +180,7 @@ AccountTxHandler::Input
 createInput<AccountTxHandler>()
 {
     AccountTxHandler::Input input{};
-    input.account = kACCOUNT;
+    input.account = getAccountIdWithString(kAccount);
     return input;
 }
 
@@ -193,7 +189,7 @@ AMMInfoHandler::Input
 createInput<AMMInfoHandler>()
 {
     AMMInfoHandler::Input input{};
-    input.ammAccount = getAccountIdWithString(kAMM_ACCOUNT);
+    input.ammAccount = getAccountIdWithString(kAmmAccount);
     return input;
 }
 
@@ -202,10 +198,8 @@ BookOffersHandler::Input
 createInput<BookOffersHandler>()
 {
     BookOffersHandler::Input input{};
-    input.paysCurrency = ripple::xrpCurrency();
-    input.getsCurrency = ripple::Currency(kCURRENCY);
-    input.paysID = ripple::xrpAccount();
-    input.getsID = getAccountIdWithString(kACCOUNT);
+    input.takerPays = xrpl::xrpIssue();
+    input.takerGets = xrpl::Issue{xrpl::Currency(kCurrency), getAccountIdWithString(kAccount)};
 
     return input;
 }
@@ -215,7 +209,7 @@ LedgerEntryHandler::Input
 createInput<LedgerEntryHandler>()
 {
     LedgerEntryHandler::Input input{};
-    input.index = kINDEX1;
+    input.index = xrpl::uint256{kIndex1};
     return input;
 }
 
@@ -224,7 +218,7 @@ NFTBuyOffersHandler::Input
 createInput<NFTBuyOffersHandler>()
 {
     NFTBuyOffersHandler::Input input{};
-    input.nftID = kNFT_ID;
+    input.nftID = xrpl::uint256{kNftId};
     return input;
 }
 
@@ -233,7 +227,7 @@ NFTInfoHandler::Input
 createInput<NFTInfoHandler>()
 {
     NFTInfoHandler::Input input{};
-    input.nftID = kNFT_ID;
+    input.nftID = xrpl::uint256{kNftId};
     return input;
 }
 
@@ -242,7 +236,7 @@ NFTSellOffersHandler::Input
 createInput<NFTSellOffersHandler>()
 {
     NFTSellOffersHandler::Input input{};
-    input.nftID = kNFT_ID;
+    input.nftID = xrpl::uint256{kNftId};
     return input;
 }
 
@@ -253,7 +247,12 @@ createInput<SubscribeHandler>()
     SubscribeHandler::Input input{};
 
     input.books = std::vector<SubscribeHandler::OrderBook>{
-        SubscribeHandler::OrderBook{.book = ripple::Book{}, .taker = kACCOUNT, .snapshot = true, .both = true}
+        SubscribeHandler::OrderBook{
+            .book = xrpl::Book{},
+            .taker = kAccount,
+            .snapshot = true,
+            .both = true,
+        },
     };
     return input;
 }
@@ -263,7 +262,7 @@ VaultInfoHandler::Input
 createInput<VaultInfoHandler>()
 {
     VaultInfoHandler::Input input{};
-    input.vaultID = kVAULT_ID;
+    input.vaultID = xrpl::uint256{kVaultId};
 
     return input;
 }
@@ -281,7 +280,8 @@ TYPED_TEST(AllHandlersAssertTest, NoRangeAvailable)
             auto const context = Context{yield, this->session_};
 
             EXPECT_CLIO_ASSERT_FAIL_WITH_MESSAGE(
-                { [[maybe_unused]] auto unused = handler.process(input, context); }, "Assertion .* failed at .*"
+                { [[maybe_unused]] auto const unused = handler.process(input, context); },
+                "Assertion .* failed at .*"
             );
         },
         true

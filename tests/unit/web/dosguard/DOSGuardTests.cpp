@@ -1,23 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "util/LoggerFixtures.hpp"
 #include "util/config/Array.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/config/ConfigValue.hpp"
@@ -40,8 +20,8 @@ using namespace std;
 using namespace util::config;
 using namespace web::dosguard;
 
-struct DOSGuardTest : NoLoggerFixture {
-    static constexpr auto kJSON_DATA = R"JSON({
+struct DOSGuardTest : public virtual ::testing::Test {
+    static constexpr auto kJsonData = R"JSON({
         "dos_guard": {
             "max_fetches": 100,
             "max_connections": 2,
@@ -61,12 +41,12 @@ struct DOSGuardTest : NoLoggerFixture {
         MOCK_METHOD(size_t, requestWeight, (boost::json::object const& cmd), (const, override));
     };
 
-    ClioConfigDefinition cfg{
-        {{"dos_guard.max_fetches", ConfigValue{ConfigType::Integer}.defaultValue(100)},
-         {"dos_guard.max_connections", ConfigValue{ConfigType::Integer}.defaultValue(2)},
-         {"dos_guard.max_requests", ConfigValue{ConfigType::Integer}.defaultValue(3)},
-         {"dos_guard.whitelist", Array{ConfigValue{ConfigType::String}}}}
-    };
+    ClioConfigDefinition cfg{{
+        {"dos_guard.max_fetches", ConfigValue{ConfigType::Integer}.defaultValue(100)},
+        {"dos_guard.max_connections", ConfigValue{ConfigType::Integer}.defaultValue(2)},
+        {"dos_guard.max_requests", ConfigValue{ConfigType::Integer}.defaultValue(3)},
+        {"dos_guard.whitelist", Array{ConfigValue{ConfigType::String}}},
+    }};
     NiceMock<MockWhitelistHandler> whitelistHandler;
     StrictMock<MockWeights> weightsMock;
     DOSGuard guard{cfg, whitelistHandler, weightsMock};

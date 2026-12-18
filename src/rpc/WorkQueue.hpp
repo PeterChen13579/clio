@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Mutex.hpp"
@@ -25,10 +6,8 @@
 #include "util/prometheus/Counter.hpp"
 #include "util/prometheus/Gauge.hpp"
 
-#include <boost/asio.hpp>
 #include <boost/asio/spawn.hpp>
 #include <boost/asio/thread_pool.hpp>
-#include <boost/json.hpp>
 #include <boost/json/object.hpp>
 
 #include <atomic>
@@ -37,13 +16,102 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
+#include <queue>
+#include <utility>
 
 namespace rpc {
 
 /**
+ * @brief An interface for any class providing a report as json object
+ */
+struct Reportable {
+    virtual ~Reportable() = default;
+
+    /**
+     * @brief Generate a report of the work queue state.
+     *
+     * @return The report as a JSON object.
+     */
+    [[nodiscard]] virtual boost::json::object
+    report() const = 0;
+};
+
+/**
  * @brief An asynchronous, thread-safe queue for RPC requests.
  */
-class WorkQueue {
+class WorkQueue : public Reportable {
+    using TaskType = std::function<void(boost::asio::yield_context)>;
+
+    struct TaskWithTimestamp {
+        TaskType task;
+        std::chrono::system_clock::time_point queuedAt;
+    };
+
+    using QueueType = std::queue<TaskWithTimestamp>;
+
+public:
+    /**
+     * @brief Represents a task scheduling priority
+     */
+    enum class Priority : uint8_t {
+        High,     ///< Taken ahead of default-priority tasks (bounded to avoid starving them)
+        Default,  ///< Normal scheduling priority
+    };
+
+private:
+    struct QueueState {
+        QueueType high;
+        QueueType normal;
+
+        size_t highPriorityCounter = 0;
+
+        void
+        push(Priority priority, TaskType&& task)
+        {
+            auto& queue = [this, priority] -> QueueType& {
+                if (priority == Priority::High)
+                    return high;
+                return normal;
+            }();
+            queue.push(
+                TaskWithTimestamp{
+                    .task = std::move(task),
+                    .queuedAt = std::chrono::system_clock::now(),
+                }
+            );
+        }
+
+        [[nodiscard]] bool
+        empty() const
+        {
+            return high.empty() and normal.empty();
+        }
+
+        [[nodiscard]] std::optional<TaskWithTimestamp>
+        popNext()
+        {
+            if (not high.empty() and (highPriorityCounter < kTakeHighPrio or normal.empty())) {
+                auto taskWithTimestamp = std::move(high.front());
+                high.pop();
+                ++highPriorityCounter;
+                return taskWithTimestamp;
+            }
+
+            if (not normal.empty()) {
+                auto taskWithTimestamp = std::move(normal.front());
+                normal.pop();
+                highPriorityCounter = 0;
+                return taskWithTimestamp;
+            }
+
+            return std::nullopt;
+        }
+    };
+
+private:
+    static constexpr auto kTakeHighPrio = 4uz;
+
     // these are cumulative for the lifetime of the process
     std::reference_wrapper<util::prometheus::CounterInt> queued_;
     std::reference_wrapper<util::prometheus::CounterInt> durationUs_;
@@ -55,6 +123,7 @@ class WorkQueue {
     boost::asio::thread_pool ioc_;
 
     std::atomic_bool stopping_;
+    std::atomic_bool processingStarted_{false};
 
     class OneTimeCallable {
         std::function<void()> func_;
@@ -67,27 +136,68 @@ class WorkQueue {
         void
         operator()();
 
+        explicit
         operator bool() const;
     };
     util::Mutex<OneTimeCallable> onQueueEmpty_;
+    util::Mutex<QueueState> queueState_;
 
 public:
     /**
-     * @brief Create an we instance of the work queue.
+     * @brief Tag type used to construct a WorkQueue that does not start processing immediately.
+     */
+    struct DontStartProcessingTag {};
+
+    /**
+     * @brief Tag value used to select the non-starting WorkQueue constructor.
+     */
+    static constexpr DontStartProcessingTag kDontStartProcessingTag = {};
+
+    /**
+     * @brief Create an instance of the work queue.
+     *
+     * The work queue immediately starts to process tasks as they come.
      *
      * @param numWorkers The amount of threads to spawn in the pool
      * @param maxSize The maximum capacity of the queue; 0 means unlimited
      */
     WorkQueue(std::uint32_t numWorkers, uint32_t maxSize = 0);
-    ~WorkQueue();
 
     /**
-     * @brief Put the work queue into a stopping state. This will prevent new jobs from being queued.
+     * @brief Create an instance of the work queue without starting the processing of events.
+     *
+     * Clients are expected to call `startProcessing` manually once ready to start processing tasks.
+     *
+     * @param numWorkers The amount of threads to spawn in the pool
+     * @param maxSize The maximum capacity of the queue; 0 means unlimited
+     */
+    WorkQueue(DontStartProcessingTag, std::uint32_t numWorkers, uint32_t maxSize = 0);
+
+    /**
+     * @brief Destroy the work queue, stopping it and waiting for all workers to finish.
+     */
+    ~WorkQueue() override;
+
+    /**
+     * @brief Start processing of the enqueued tasks.
+     */
+    void
+    startProcessing();
+
+    /**
+     * @brief Put the work queue into a stopping state. This will prevent new jobs from being
+     * queued.
      *
      * @param onQueueEmpty A callback to run when the last task in the queue is completed
      */
     void
-    stop(std::function<void()> onQueueEmpty);
+    requestStop(std::function<void()> onQueueEmpty = [] {});
+
+    /**
+     * @brief Put the work queue into a stopping state and await workers to finish.
+     */
+    void
+    stop();
 
     /**
      * @brief A factory function that creates the work queue based on a config.
@@ -95,68 +205,30 @@ public:
      * @param config The Clio config to use
      * @return The work queue
      */
-    static WorkQueue
+    [[nodiscard]] static WorkQueue
     makeWorkQueue(util::config::ClioConfigDefinition const& config);
 
     /**
      * @brief Submit a job to the work queue.
      *
-     * The job will be rejected if isWhiteListed is set to false and the current size of the queue reached capacity.
+     * The job will be rejected if isWhiteListed is set to false and the current size of the queue
+     * reached capacity.
      *
-     * @tparam FnType The function object type
      * @param func The function object to queue as a job
      * @param isWhiteListed Whether the queue capacity applies to this job
+     * @param priority The priority of the task
      * @return true if the job was successfully queued; false otherwise
      */
-    template <typename FnType>
     bool
-    postCoro(FnType&& func, bool isWhiteListed)
-    {
-        if (stopping_) {
-            LOG(log_.warn()) << "Queue is stopping, rejecting incoming task.";
-            return false;
-        }
-
-        if (curSize_.get().value() >= maxSize_ && !isWhiteListed) {
-            LOG(log_.warn()) << "Queue is full. rejecting job. current size = " << curSize_.get().value()
-                             << "; max size = " << maxSize_;
-            return false;
-        }
-
-        ++curSize_.get();
-
-        // Each time we enqueue a job, we want to post a symmetrical job that will dequeue and run the job at the front
-        // of the job queue.
-        boost::asio::spawn(
-            ioc_,
-            [this, func = std::forward<FnType>(func), start = std::chrono::system_clock::now()](auto yield) mutable {
-                auto const run = std::chrono::system_clock::now();
-                auto const wait = std::chrono::duration_cast<std::chrono::microseconds>(run - start).count();
-
-                ++queued_.get();
-                durationUs_.get() += wait;
-                LOG(log_.info()) << "WorkQueue wait time = " << wait << " queue size = " << curSize_.get().value();
-
-                func(yield);
-                --curSize_.get();
-                if (curSize_.get().value() == 0 && stopping_) {
-                    auto onTasksComplete = onQueueEmpty_.lock();
-                    ASSERT(onTasksComplete->operator bool(), "onTasksComplete must be set when stopping is true.");
-                    onTasksComplete->operator()();
-                }
-            }
-        );
-
-        return true;
-    }
+    postCoro(TaskType func, bool isWhiteListed, Priority priority = Priority::Default);
 
     /**
      * @brief Generate a report of the work queue state.
      *
      * @return The report as a JSON object.
      */
-    boost::json::object
-    report() const;
+    [[nodiscard]] boost::json::object
+    report() const override;
 
     /**
      * @brief Wait until all the jobs in the queue are finished.
@@ -169,8 +241,12 @@ public:
      *
      * @return The number of jobs in the queue.
      */
-    size_t
+    [[nodiscard]] size_t
     size() const;
+
+private:
+    void
+    executeTask(boost::asio::yield_context yield);
 };
 
 }  // namespace rpc

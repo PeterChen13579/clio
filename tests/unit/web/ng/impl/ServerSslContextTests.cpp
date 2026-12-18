@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/NameGenerator.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/config/ConfigFileJson.hpp"
@@ -43,7 +24,7 @@ struct MakeServerSslContextFromConfigTestBundle {
     std::optional<std::string> expectedError;
     bool expectContext;
 
-    boost::json::value
+    [[nodiscard]] boost::json::value
     configJson() const
     {
         boost::json::object result;
@@ -58,7 +39,8 @@ struct MakeServerSslContextFromConfigTestBundle {
     }
 };
 
-struct MakeServerSslContextFromConfigTest : testing::TestWithParam<MakeServerSslContextFromConfigTestBundle> {};
+struct MakeServerSslContextFromConfigTest
+    : testing::TestWithParam<MakeServerSslContextFromConfigTestBundle> {};
 
 TEST_P(MakeServerSslContextFromConfigTest, makeFromConfig)
 {
@@ -66,7 +48,7 @@ TEST_P(MakeServerSslContextFromConfigTest, makeFromConfig)
     // generate cert and key file
     auto config = ClioConfigDefinition{
         {"ssl_key_file", ConfigValue{ConfigType::String}.optional()},
-        {"ssl_cert_file", ConfigValue{ConfigType::String}.optional()}
+        {"ssl_cert_file", ConfigValue{ConfigType::String}.optional()},
     };
     auto const errors = config.parse(js);
     ASSERT_TRUE(!errors.has_value());
@@ -74,7 +56,11 @@ TEST_P(MakeServerSslContextFromConfigTest, makeFromConfig)
     auto const expectedServerSslContext = makeServerSslContext(config);
     if (GetParam().expectedError.has_value()) {
         ASSERT_FALSE(expectedServerSslContext.has_value());
-        EXPECT_THAT(expectedServerSslContext.error(), testing::HasSubstr(*GetParam().expectedError));
+        EXPECT_THAT(
+            expectedServerSslContext.error(),
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+            testing::HasSubstr(*GetParam().expectedError)
+        );
     } else {
         EXPECT_EQ(expectedServerSslContext.value().has_value(), GetParam().expectContext);
     }
@@ -95,14 +81,16 @@ INSTANTIATE_TEST_SUITE_P(
              .testName = "CertOnly",
              .certFile = "some_path",
              .keyFile = std::nullopt,
-             .expectedError = "Config entries 'ssl_cert_file' and 'ssl_key_file' must be set or unset together.",
+             .expectedError =
+                 "Config entries 'ssl_cert_file' and 'ssl_key_file' must be set or unset together.",
              .expectContext = false
          },
          MakeServerSslContextFromConfigTestBundle{
              .testName = "KeyOnly",
              .certFile = std::nullopt,
              .keyFile = "some_path",
-             .expectedError = "Config entries 'ssl_cert_file' and 'ssl_key_file' must be set or unset together.",
+             .expectedError =
+                 "Config entries 'ssl_cert_file' and 'ssl_key_file' must be set or unset together.",
              .expectContext = false
          },
          MakeServerSslContextFromConfigTestBundle{
@@ -113,7 +101,7 @@ INSTANTIATE_TEST_SUITE_P(
              .expectContext = false
          }}
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
 struct MakeServerSslContextFromConfigRealFilesTest : testing::Test {};
@@ -124,7 +112,7 @@ TEST_F(MakeServerSslContextFromConfigRealFilesTest, WrongKeyFile)
 
     ClioConfigDefinition const config{
         {"ssl_cert_file", ConfigValue{ConfigType::String}.defaultValue(certFile.path)},
-        {"ssl_key_file", ConfigValue{ConfigType::String}.defaultValue("some_path")}
+        {"ssl_key_file", ConfigValue{ConfigType::String}.defaultValue("some_path")},
     };
     auto const expectedServerSslContext = makeServerSslContext(config);
     ASSERT_FALSE(expectedServerSslContext.has_value());
@@ -138,7 +126,7 @@ TEST_F(MakeServerSslContextFromConfigRealFilesTest, BothFilesValid)
 
     ClioConfigDefinition const config{
         {"ssl_cert_file", ConfigValue{ConfigType::String}.defaultValue(certFile.path)},
-        {"ssl_key_file", ConfigValue{ConfigType::String}.defaultValue(keyFile.path)}
+        {"ssl_key_file", ConfigValue{ConfigType::String}.defaultValue(keyFile.path)},
     };
     auto const expectedServerSslContext = makeServerSslContext(config);
     EXPECT_TRUE(expectedServerSslContext.has_value());
@@ -151,7 +139,8 @@ struct MakeServerSslContextFromDataTestBundle {
     bool expectedSuccess;
 };
 
-struct MakeServerSslContextFromDataTest : testing::TestWithParam<MakeServerSslContextFromDataTestBundle> {};
+struct MakeServerSslContextFromDataTest
+    : testing::TestWithParam<MakeServerSslContextFromDataTestBundle> {};
 
 TEST_P(MakeServerSslContextFromDataTest, makeFromData)
 {
@@ -189,5 +178,5 @@ INSTANTIATE_TEST_SUITE_P(
              .expectedSuccess = true
          }}
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );

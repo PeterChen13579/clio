@@ -4,9 +4,17 @@
 .build
 .cache
 .vscode
+.zed
 .python-version
 .DS_Store
 .sanitizer-report
 CMakeUserPresets.json
 config.json
-src/util/build/Build.cpp
+CLAUDE.md
+.claude/**
+.agents/**
+.augment/**
+# Direnv's directory
+/.direnv
+# Direnv's local, per-developer overrides
+/.envrc.local

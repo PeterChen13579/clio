@@ -1,23 +1,6 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2025, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
+
+#include "util/Spawn.hpp"
 
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/bind_cancellation_slot.hpp>
@@ -63,28 +46,31 @@ public:
      * @brief Type alias for a yield_context that is bound to a cancellation slot.
      * This allows asynchronous operations initiated with this context to be cancelled.
      */
-    using cancellable_yield_context_type =
-        boost::asio::cancellation_slot_binder<boost::asio::yield_context, boost::asio::cancellation_slot>;
+    using CancellableYieldContextType = boost::asio::
+        cancellation_slot_binder<boost::asio::yield_context, boost::asio::cancellation_slot>;
 
 private:
     boost::asio::yield_context yield_;
     boost::system::error_code error_;
     boost::asio::cancellation_signal cancellationSignal_;
-    cancellable_yield_context_type cyield_;
+    CancellableYieldContextType cyield_;
     std::atomic_bool isCancelled_{false};
 
-    using FamilyCancellationSignal = boost::signals2::signal<void(boost::asio::cancellation_type_t)>;
+    using FamilyCancellationSignal =
+        boost::signals2::signal<void(boost::asio::cancellation_type_t)>;
     std::shared_ptr<FamilyCancellationSignal> familySignal_;
     boost::signals2::connection connection_;
 
     /**
      * @brief Private constructor to create a Coroutine instance.
      * @param yield The Boost.Asio yield_context for this coroutine.
-     * @param signal A shared signal used for propagating cancellation requests among related coroutines.
+     * @param signal A shared signal used for propagating cancellation requests among related
+     * coroutines.
      */
     explicit Coroutine(
         boost::asio::yield_context&& yield,
-        std::shared_ptr<FamilyCancellationSignal> signal = std::make_shared<FamilyCancellationSignal>()
+        std::shared_ptr<FamilyCancellationSignal> signal =
+            std::make_shared<FamilyCancellationSignal>()
     );
 
 public:
@@ -105,16 +91,18 @@ public:
 
     /**
      * @brief Spawns a new top-level coroutine.
-     * @tparam ExecutionContext The type of the I/O execution context (e.g., boost::asio::io_context).
+     * @tparam ExecutionContext The type of the I/O execution context (e.g.,
+     * boost::asio::io_context).
      * @tparam Fn The type of the invocable function that represents the coroutine body.
      * @param ioContext The I/O execution context on which to spawn the coroutine.
-     * @param fn The function to be executed as the coroutine. It will receive a Coroutine& argument.
+     * @param fn The function to be executed as the coroutine. It will receive a Coroutine&
+     * argument.
      */
     template <typename ExecutionContext, CoroutineFunction Fn>
     static void
     spawnNew(ExecutionContext& ioContext, Fn fn)
     {
-        boost::asio::spawn(ioContext, [fn = std::move(fn)](boost::asio::yield_context yield) {
+        util::spawn(ioContext, [fn = std::move(fn)](boost::asio::yield_context yield) {
             Coroutine thisCoroutine{std::move(yield)};
             fn(thisCoroutine);
         });
@@ -124,7 +112,8 @@ public:
      * @brief Spawns a child coroutine from this coroutine.
      * The child coroutine shares the same cancellation signal.
      * @tparam Fn The type of the invocable function that represents the child coroutine body.
-     * @param fn The function to be executed as the child coroutine. It will receive a Coroutine& argument.
+     * @param fn The function to be executed as the child coroutine. It will receive a Coroutine&
+     * argument.
      */
     template <CoroutineFunction Fn>
     void
@@ -133,7 +122,7 @@ public:
         if (isCancelled_)
             return;
 
-        boost::asio::spawn(
+        util::spawn(
             yield_,
             [signal = familySignal_, fn = std::move(fn)](boost::asio::yield_context yield) mutable {
                 Coroutine coroutine(std::move(yield), std::move(signal));
@@ -155,7 +144,9 @@ public:
      *                         Defaults to boost::asio::cancellation_type::terminal.
      */
     void
-    cancelAll(boost::asio::cancellation_type_t cancellationType = boost::asio::cancellation_type::terminal);
+    cancelAll(
+        boost::asio::cancellation_type_t cancellationType = boost::asio::cancellation_type::terminal
+    );
 
     /**
      * @brief Checks if this coroutine has been cancelled.
@@ -168,9 +159,9 @@ public:
      * @brief Returns the cancellable yield context associated with this coroutine.
      * This context should be used for Boost.Asio asynchronous operations within the coroutine
      * to enable cancellation.
-     * @return A cancellable_yield_context_type object.
+     * @return A CancellableYieldContextType object.
      */
-    [[nodiscard]] cancellable_yield_context_type
+    [[nodiscard]] CancellableYieldContextType
     yieldContext() const;
 
     /**

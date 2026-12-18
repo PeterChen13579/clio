@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -25,7 +6,6 @@
 #include "util/config/Error.hpp"
 #include "util/config/Types.hpp"
 
-#include <fmt/core.h>
 #include <fmt/format.h>
 
 #include <cstddef>
@@ -67,7 +47,8 @@ public:
     defaultValue(Value value, std::optional<std::string_view> description = std::nullopt)
     {
         auto const err = checkTypeConsistency(type_, value);
-        ASSERT(!err.has_value(), "{}", err->error);
+        if (err.has_value())
+            ASSERT(false, "{}", err->error);
         description_ = description;
         value_ = value;
         return *this;
@@ -77,7 +58,8 @@ public:
      * @brief Sets the value current ConfigValue given by the User's defined value
      *
      * @param value The value to set
-     * @param key The Config key associated with the value. Optional to include; Used for debugging message to user.
+     * @param key The Config key associated with the value. Optional to include; Used for debugging
+     * message to user.
      * @return optional Error if user tries to set a value of wrong type or not within a constraint
      */
     [[nodiscard]] std::optional<Error>
@@ -92,7 +74,8 @@ public:
         if (cons_.has_value()) {
             auto constraintCheck = cons_->get().checkConstraint(value);
             if (constraintCheck.has_value()) {
-                constraintCheck->error = fmt::format("{} {}", key.value_or("Unknown_key"), constraintCheck->error);
+                constraintCheck->error =
+                    fmt::format("{} {}", key.value_or("Unknown_key"), constraintCheck->error);
                 return constraintCheck;
             }
         }
@@ -118,8 +101,8 @@ public:
         ASSERT(cons_.has_value(), "Constraint must be defined");
 
         if (value_.has_value()) {
-            auto const& temp = cons_.value().get();
-            auto const& result = temp.checkConstraint(value_.value());
+            auto const& temp = cons_->get();
+            auto const& result = temp.checkConstraint(*value_);
             if (result.has_value()) {
                 // useful for specifying clear Error message
                 std::string type;
@@ -130,7 +113,7 @@ public:
                         [&type](double tmp) { type = fmt::format("double {}", tmp); },
                         [&type](int64_t tmp) { type = fmt::format("int {}", tmp); },
                     },
-                    value_.value()
+                    *value_
                 );
                 ASSERT(false, "Value {} ConfigValue does not satisfy the set Constraint", type);
             }
@@ -161,7 +144,8 @@ public:
     }
 
     /**
-     * @brief Sets the config value as optional, meaning the user doesn't have to provide the value in their config
+     * @brief Sets the config value as optional, meaning the user doesn't have to provide the value
+     * in their config
      *
      * @return Reference to this ConfigValue
      */
@@ -201,7 +185,7 @@ public:
     getValue() const
     {
         ASSERT(value_.has_value(), "getValue() is called when there is no value set");
-        return value_.value();
+        return *value_;  // NOLINT(bugprone-unchecked-optional-access)
     }
 
     /**
@@ -218,7 +202,7 @@ public:
         stream << "- **Type**: " << val.type() << "\n";
         if (val.description_.has_value()) {
             stream << "- **Default value**: " << *val.description_ << "\n";
-        } else if (val.hasValue()) {
+        } else if (val.value_.has_value()) {
             stream << "- **Default value**: `" << *val.value_ << "`\n";
         } else {
             stream << "- **Default value**: None\n";

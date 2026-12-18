@@ -1,33 +1,13 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
-#include "etlng/LoadBalancerInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/RPCHelpers.hpp"
 #include "rpc/WorkQueue.hpp"
 #include "rpc/common/HandlerProvider.hpp"
 #include "rpc/common/Types.hpp"
 #include "rpc/common/impl/ForwardingProxy.hpp"
-#include "util/OverloadSet.hpp"
 #include "util/ResponseExpirationCache.hpp"
 #include "util/log/Logger.hpp"
 #include "web/Context.hpp"
@@ -37,11 +17,11 @@
 #include <boost/iterator/transform_iterator.hpp>
 #include <boost/json.hpp>
 #include <boost/json/object.hpp>
-#include <fmt/core.h>
 #include <fmt/format.h>
 #include <xrpl/protocol/ErrorCodes.h>
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -57,6 +37,8 @@ namespace rpc {
 
 /**
  * @brief The RPC engine that ties all RPC-related functionality together.
+ *
+ * @tparam CountersType The type of the RPC counters used to record metrics
  */
 template <typename CountersType>
 class RPCEngine {
@@ -88,14 +70,14 @@ public:
      */
     RPCEngine(
         util::config::ClioConfigDefinition const& config,
-        std::shared_ptr<BackendInterface> const& backend,
-        std::shared_ptr<etlng::LoadBalancerInterface> const& balancer,
+        std::shared_ptr<BackendInterface> backend,
+        std::shared_ptr<etl::LoadBalancerInterface> const& balancer,
         web::dosguard::DOSGuardInterface const& dosGuard,
         WorkQueue& workQueue,
         CountersType& counters,
         std::shared_ptr<HandlerProvider const> const& handlerProvider
     )
-        : backend_{backend}
+        : backend_{std::move(backend)}
         , dosGuard_{std::cref(dosGuard)}
         , workQueue_{std::ref(workQueue)}
         , counters_{std::ref(counters)}
@@ -131,14 +113,16 @@ public:
     makeRPCEngine(
         util::config::ClioConfigDefinition const& config,
         std::shared_ptr<BackendInterface> const& backend,
-        std::shared_ptr<etlng::LoadBalancerInterface> const& balancer,
+        std::shared_ptr<etl::LoadBalancerInterface> const& balancer,
         web::dosguard::DOSGuardInterface const& dosGuard,
         WorkQueue& workQueue,
         CountersType& counters,
         std::shared_ptr<HandlerProvider const> const& handlerProvider
     )
     {
-        return std::make_shared<RPCEngine>(config, backend, balancer, dosGuard, workQueue, counters, handlerProvider);
+        return std::make_shared<RPCEngine>(
+            config, backend, balancer, dosGuard, workQueue, counters, handlerProvider
+        );
     }
 
     /**
@@ -153,54 +137,60 @@ public:
         if (forwardingProxy_.shouldForward(ctx)) {
             // Disallow forwarding of the admin api, only user api is allowed for security reasons.
             if (isAdminCmd(ctx.method, ctx.params))
-                return Result{Status{RippledError::rpcNO_PERMISSION}};
+                return Result{Status{XrpldError::RpcNoPermission}};
 
             return forwardingProxy_.forward(ctx);
         }
 
-        if (not ctx.isAdmin and responseCache_ and responseCache_->shouldCache(ctx.method)) {
-            auto updater =
-                [this, &ctx](boost::asio::yield_context
-                ) -> std::expected<util::ResponseExpirationCache::EntryData, util::ResponseExpirationCache::Error> {
-                auto result = buildResponseImpl(ctx);
-
-                auto const extracted =
-                    [&result]() -> std::expected<boost::json::object, util::ResponseExpirationCache::Error> {
-                    if (result.response.has_value()) {
-                        return std::move(result.response).value();
-                    }
-                    return std::unexpected{util::ResponseExpirationCache::Error{
-                        .status = std::move(result.response).error(), .warnings = std::move(result.warnings)
-                    }};
-                }();
-
-                if (extracted.has_value()) {
-                    return util::ResponseExpirationCache::EntryData{
-                        .lastUpdated = std::chrono::steady_clock::now(), .response = std::move(extracted).value()
-                    };
-                }
-                return std::unexpected{std::move(extracted).error()};
-            };
-
-            auto result = responseCache_->getOrUpdate(
-                ctx.yield,
-                ctx.method,
-                std::move(updater),
-                [&ctx](util::ResponseExpirationCache::EntryData const& entry) {
-                    return not ctx.isAdmin and not entry.response.contains("error");
-                }
-            );
-            if (result.has_value()) {
-                return Result{std::move(result).value()};
-            }
-
-            auto error = std::move(result).error();
-            Result errorResult{std::move(error.status)};
-            errorResult.warnings = std::move(error.warnings);
-            return errorResult;
+        if (not ctx.isAdmin and responseCache_) {
+            if (auto res = responseCache_->get(ctx.method, ctx.params); res.has_value())
+                return Result{*std::move(res)};
         }
 
-        return buildResponseImpl(ctx);
+        if (backend_->isTooBusy()) {
+            LOG(log_.error()) << "Database is too busy. Rejecting request";
+            notifyTooBusy();  // TODO: should we add ctx.method if we have it?
+            return Result{Status{XrpldError::RpcTooBusy}};
+        }
+
+        auto const method = handlerProvider_->getHandler(ctx.method);
+        if (!method) {
+            notifyUnknownCommand();
+            return Result{Status{XrpldError::RpcUnknownCommand}};
+        }
+
+        try {
+            LOG(perfLog_.debug()) << ctx.tag() << " start executing rpc `" << ctx.method << '`';
+
+            auto const context = Context{
+                .yield = ctx.yield,
+                .session = ctx.session,
+                .isAdmin = ctx.isAdmin,
+                .clientIp = ctx.clientIp,
+                .apiVersion = ctx.apiVersion,
+            };
+            auto v = method->process(ctx.params, context);
+
+            LOG(perfLog_.debug()) << ctx.tag() << " finish executing rpc `" << ctx.method << '`';
+
+            if (not v) {
+                notifyErrored(ctx.method);
+            } else if (not ctx.isAdmin and responseCache_) {
+                responseCache_->put(ctx.method, ctx.params, v.result->as_object());
+            }
+
+            return Result{std::move(v)};
+        } catch (data::DatabaseError const& t) {
+            LOG(log_.error()) << "Database error: " << t.what();
+            notifyTooBusy();
+
+            return Result{Status{XrpldError::RpcTooBusy}};
+        } catch (std::exception const& ex) {
+            LOG(log_.error()) << ctx.tag() << "Caught exception: " << ex.what();
+            notifyInternalError();
+
+            return Result{Status{XrpldError::RpcInternal}};
+        }
     }
 
     /**
@@ -215,28 +205,52 @@ public:
     bool
     post(FnType&& func, std::string const& ip)
     {
-        return workQueue_.get().postCoro(std::forward<FnType>(func), dosGuard_.get().isWhiteListed(ip));
+        return workQueue_.get().postCoro(
+            std::forward<FnType>(func), dosGuard_.get().isWhiteListed(ip)
+        );
     }
 
     /**
-     * @brief Notify the system that specified method was executed.
+     * @brief Notify the system that specified method was executed and record ledger metrics.
      *
-     * @param method
+     * @param context The web context containing method, params, and ledger information
      * @param duration The time it took to execute the method specified in microseconds
+     * @param isForwarded Whether the request was forwarded to xrpld or not
      */
     void
-    notifyComplete(std::string const& method, std::chrono::microseconds const& duration)
+    notifyComplete(
+        web::Context const& context,
+        std::chrono::microseconds const& duration,
+        bool isForwarded
+    )
     {
-        if (validHandler(method))
-            counters_.get().rpcComplete(method, duration);
+        if (validHandler(context.method)) {
+            counters_.get().rpcComplete(context.method, duration);
+            if (not isForwarded) {
+                counters_.get().recordLedgerRequest(context.params, context.range.maxSequence);
+            }
+        }
     }
 
     /**
-     * @brief Notify the system that specified method failed to execute due to a recoverable user error.
+     * @brief Record ledger request metrics.
+     *
+     * @param params The request parameters containing ledger information
+     * @param currentLedgerSequence The current ledger sequence
+     */
+    void
+    recordLedgerMetrics(boost::json::object const& params, std::uint32_t currentLedgerSequence)
+    {
+        counters_.get().recordLedgerRequest(params, currentLedgerSequence);
+    }
+
+    /**
+     * @brief Notify the system that specified method failed to execute due to a recoverable user
+     * error.
      *
      * Used for errors based on user input, not actual failures of the db or clio itself.
      *
-     * @param method
+     * @param method The name of the RPC method that failed
      */
     void
     notifyFailed(std::string const& method)
@@ -251,7 +265,7 @@ public:
      *
      * Used for errors such as database timeout, internal errors, etc.
      *
-     * @param method
+     * @param method The name of the RPC method that errored
      */
     void
     notifyErrored(std::string const& method)
@@ -290,7 +304,8 @@ public:
     }
 
     /**
-     * @brief Notify the system that the incoming request specified an unknown/unsupported method/command.
+     * @brief Notify the system that the incoming request specified an unknown/unsupported
+     * method/command.
      */
     void
     notifyUnknownCommand()
@@ -308,7 +323,7 @@ public:
     }
 
 private:
-    bool
+    [[nodiscard]] bool
     validHandler(std::string const& method) const
     {
         return handlerProvider_->contains(method) || forwardingProxy_.isProxied(method);
@@ -320,13 +335,13 @@ private:
         if (backend_->isTooBusy()) {
             LOG(log_.error()) << "Database is too busy. Rejecting request";
             notifyTooBusy();  // TODO: should we add ctx.method if we have it?
-            return Result{Status{RippledError::rpcTOO_BUSY}};
+            return Result{Status{XrpldError::RpcTooBusy}};
         }
 
         auto const method = handlerProvider_->getHandler(ctx.method);
         if (!method) {
             notifyUnknownCommand();
-            return Result{Status{RippledError::rpcUNKNOWN_COMMAND}};
+            return Result{Status{XrpldError::RpcUnknownCommand}};
         }
 
         try {
@@ -337,9 +352,9 @@ private:
                 .session = ctx.session,
                 .isAdmin = ctx.isAdmin,
                 .clientIp = ctx.clientIp,
-                .apiVersion = ctx.apiVersion
+                .apiVersion = ctx.apiVersion,
             };
-            auto v = (*method).process(ctx.params, context);
+            auto v = method->process(ctx.params, context);
 
             LOG(perfLog_.debug()) << ctx.tag() << " finish executing rpc `" << ctx.method << '`';
 
@@ -348,16 +363,16 @@ private:
             }
 
             return Result{std::move(v)};
-        } catch (data::DatabaseTimeout const& t) {
-            LOG(log_.error()) << "Database timeout";
+        } catch (data::DatabaseError const& t) {
+            LOG(log_.error()) << "Database error: " << t.what();
             notifyTooBusy();
 
-            return Result{Status{RippledError::rpcTOO_BUSY}};
+            return Result{Status{XrpldError::RpcTooBusy}};
         } catch (std::exception const& ex) {
             LOG(log_.error()) << ctx.tag() << "Caught exception: " << ex.what();
             notifyInternalError();
 
-            return Result{Status{RippledError::rpcINTERNAL}};
+            return Result{Status{XrpldError::RpcInternal}};
         }
     }
 };

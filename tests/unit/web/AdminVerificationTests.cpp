@@ -1,23 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "util/LoggerFixtures.hpp"
 #include "util/NameGenerator.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/config/ConfigFileJson.hpp"
@@ -26,8 +6,6 @@
 #include "web/AdminVerificationStrategy.hpp"
 
 #include <boost/beast/http/field.hpp>
-#include <boost/beast/http/message.hpp>
-#include <boost/beast/http/string_body.hpp>
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
 #include <gtest/gtest.h>
@@ -38,7 +16,7 @@
 namespace http = boost::beast::http;
 using namespace util::config;
 
-class IPAdminVerificationStrategyTest : public NoLoggerFixture {
+class IPAdminVerificationStrategyTest : public virtual ::testing::Test {
 protected:
     web::IPAdminVerificationStrategy strat_;
     http::request<http::string_body> request_;
@@ -53,10 +31,11 @@ TEST_F(IPAdminVerificationStrategyTest, IsAdminOnlyForIP_127_0_0_1)
     EXPECT_FALSE(strat_.isAdmin(request_, "localhost"));
 }
 
-class PasswordAdminVerificationStrategyTest : public NoLoggerFixture {
+class PasswordAdminVerificationStrategyTest : public virtual ::testing::Test {
 protected:
     std::string const password_ = "secret";
-    std::string const passwordHash_ = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b";
+    std::string const passwordHash_ =
+        "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b";
 
     web::PasswordAdminVerificationStrategy strat_{password_};
 
@@ -84,7 +63,7 @@ TEST_F(PasswordAdminVerificationStrategyTest, IsAdminReturnsTrueOnlyForValidPass
     EXPECT_FALSE(strat_.isAdmin(makeRequest("a"), "127.0.0.1"));
 
     // Wrong header
-    EXPECT_FALSE(strat_.isAdmin(makeRequest(passwordHash_, http::field::authentication_info), ""));
+    EXPECT_FALSE(strat_.isAdmin(makeRequest(passwordHash_, http::field::accept), ""));
 }
 
 struct MakeAdminVerificationStrategyTestParams {
@@ -94,11 +73,12 @@ struct MakeAdminVerificationStrategyTestParams {
     bool expectPasswordStrategy;
 };
 
-class MakeAdminVerificationStrategyTest : public testing::TestWithParam<MakeAdminVerificationStrategyTestParams> {};
+class MakeAdminVerificationStrategyTest
+    : public testing::TestWithParam<MakeAdminVerificationStrategyTestParams> {};
 
 TEST_P(MakeAdminVerificationStrategyTest, ChoosesStrategyCorrectly)
 {
-    auto strat = web::makeAdminVerificationStrategy(GetParam().passwordOpt);
+    auto const strat = web::makeAdminVerificationStrategy(GetParam().passwordOpt);
     auto ipStrat = dynamic_cast<web::IPAdminVerificationStrategy*>(strat.get());
     EXPECT_EQ(ipStrat != nullptr, GetParam().expectIpStrategy);
     auto passwordStrat = dynamic_cast<web::PasswordAdminVerificationStrategy*>(strat.get());
@@ -142,10 +122,10 @@ struct MakeAdminVerificationStrategyFromConfigTest
 inline static ClioConfigDefinition
 generateDefaultAdminConfig()
 {
-    return ClioConfigDefinition{
-        {{"server.local_admin", ConfigValue{ConfigType::Boolean}.optional()},
-         {"server.admin_password", ConfigValue{ConfigType::String}.optional()}}
-    };
+    return ClioConfigDefinition{{
+        {"server.local_admin", ConfigValue{ConfigType::Boolean}.optional()},
+        {"server.admin_password", ConfigValue{ConfigType::String}.optional()},
+    }};
 }
 
 TEST_P(MakeAdminVerificationStrategyFromConfigTest, ChecksConfig)
@@ -193,5 +173,5 @@ INSTANTIATE_TEST_SUITE_P(
             .expectedError = false
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );

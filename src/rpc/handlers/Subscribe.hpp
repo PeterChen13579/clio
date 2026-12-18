@@ -1,29 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/AmendmentCenterInterface.hpp"
 #include "data/BackendInterface.hpp"
 #include "feed/SubscriptionManagerInterface.hpp"
 #include "feed/Types.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
 
 #include <boost/asio/spawn.hpp>
@@ -31,16 +12,13 @@
 #include <boost/json/conversion.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
-#include <boost/json/value_to.hpp>
-#include <xrpl/beast/utility/Zero.h>
-#include <xrpl/protocol/Book.h>
-#include <xrpl/protocol/ErrorCodes.h>
-#include <xrpl/protocol/jss.h>
+#include <rpcspec/handlers/subscribe/Types.hpp>
+#include <xrpl/protocol/AccountID.h>
+#include <xrpl/protocol/UintTypes.h>
 
-#include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 namespace rpc {
@@ -52,7 +30,7 @@ namespace rpc {
  * For more details see: https://xrpl.org/subscribe.html
  */
 
-class SubscribeHandler {
+class SubscribeHandler : public rpc::HandlerFor<rpc::spec::handlers::subscribe::Input> {
     std::shared_ptr<BackendInterface> sharedPtrBackend_;
     std::shared_ptr<data::AmendmentCenterInterface const> amendmentCenter_;
     std::shared_ptr<feed::SubscriptionManagerInterface> subscriptions_;
@@ -64,36 +42,36 @@ public:
     struct Output {
         // response of stream "ledger"
         // TODO: use better type than json, this type will be used in the stream as well
-        std::optional<boost::json::object> ledger;
-        // books returns nothing by default, if snapshot is true and both is false, offers go to offers list
+        std::optional<boost::json::object> ledger;  ///< Response of the `ledger` stream
+        // books returns nothing by default, if snapshot is true and both is false, offers go to
+        // offers list
         // TODO: use better type than json
-        std::optional<boost::json::array> offers;
+        std::optional<boost::json::array> offers;  ///< Book snapshot when `both` is false
         // if snapshot is true and both is true, reversed book' offers go to asks list
+        /**
+         * @brief Snapshot of the reversed book when `both` is true
+         */
         std::optional<boost::json::array> asks;
         // if snapshot is true and both is true, original book' offers go to bids list
+        /**
+         * @brief Snapshot of the original book when `both` is true
+         */
         std::optional<boost::json::array> bids;
     };
 
     /**
      * @brief A struct to hold the data for one order book
      */
-    struct OrderBook {
-        ripple::Book book;
-        std::optional<std::string> taker;
-        bool snapshot = false;
-        bool both = false;
-    };
+    using OrderBook = rpc::spec::handlers::subscribe::OrderBook;
 
     /**
-     * @brief A struct to hold the input data for the command
+     * @brief A subscribable stream type.
      */
-    struct Input {
-        std::optional<std::vector<std::string>> accounts;
-        std::optional<std::vector<std::string>> streams;
-        std::optional<std::vector<std::string>> accountsProposed;
-        std::optional<std::vector<OrderBook>> books;
-    };
+    using StreamType = rpc::spec::handlers::subscribe::StreamType;
 
+    /**
+     * @brief The result type of the command: either the Output or an error status
+     */
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -104,19 +82,10 @@ public:
      * @param subscriptions The subscription manager to use
      */
     SubscribeHandler(
-        std::shared_ptr<BackendInterface> const& sharedPtrBackend,
+        std::shared_ptr<BackendInterface> sharedPtrBackend,
         std::shared_ptr<data::AmendmentCenterInterface const> const& amendmentCenter,
         std::shared_ptr<feed::SubscriptionManagerInterface> const& subscriptions
     );
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion);
 
     /**
      * @brief Process the Subscribe command
@@ -125,23 +94,34 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
-    boost::json::object
+    [[nodiscard]] boost::json::object
     subscribeToStreams(
         boost::asio::yield_context yield,
-        std::vector<std::string> const& streams,
+        std::vector<StreamType> const& streams,
         feed::SubscriberSharedPtr const& session
     ) const;
 
     void
-    subscribeToAccounts(std::vector<std::string> const& accounts, feed::SubscriberSharedPtr const& session) const;
+    subscribeToAccounts(
+        std::vector<xrpl::AccountID> const& accounts,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
     void
-    subscribeToAccountsProposed(std::vector<std::string> const& accounts, feed::SubscriberSharedPtr const& session)
-        const;
+    subscribeToAccountsProposed(
+        std::vector<xrpl::AccountID> const& accounts,
+        feed::SubscriberSharedPtr const& session
+    ) const;
+
+    void
+    subscribeToMPTIssuances(
+        std::vector<xrpl::MPTID> const& mptIssuanceIDs,
+        feed::SubscriberSharedPtr const& session
+    ) const;
 
     void
     subscribeToBooks(
@@ -159,15 +139,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert json value to input
-     *
-     * @param jv The json value to convert from
-     * @return The input to convert to
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 };
 
 }  // namespace rpc

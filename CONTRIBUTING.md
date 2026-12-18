@@ -133,7 +133,7 @@ This is a non-exhaustive list of recommended style guidelines. These are not alw
 
 Code must conform to `clang-format`, unless the result is unreasonably difficult to read or maintain.
 In most cases the `pre-commit` hook takes care of formatting and fixes any issues automatically.
-To manually format your code, run `pre-commit run clang-format --files <your changed files>` for C++ files, and `pre-commit run cmake-format --files <your changed files>` for CMake files.
+To manually format your code, run `pre-commit run clang-format --files <your changed files>` for C++ files, and `pre-commit run gersemi --files <your changed files>` for CMake files.
 
 ### Documentation
 
@@ -157,7 +157,7 @@ All public namespaces, classes and functions must be covered by doc (`doxygen`) 
 - Prefer readability over terseness where important logic is concerned.
 - Inline functions that are not used or are not likely to be used elsewhere in the codebase.
 - Use clear and self-explanatory names for functions, variables, structs and classes.
-- Use TitleCase for classes, structs and filenames, camelCase for function and variable names, lower case for namespaces and folders.
+- Use TitleCase for classes, structs, type aliases and filenames, camelCase for function and variable names, lower case for namespaces and folders. The exception is a type alias that generic code looks up by name (`value_type`, `iterator_category`, `is_transparent`, and other standard iterator, hash and GoogleTest members), which keeps its snake_case spelling; `.clang-tidy` lists the names that are allowed.
 - Provide as many comments as you feel that a competent programmer would need to understand what your code does.
 
 ## Maintainers
@@ -180,6 +180,7 @@ Existing maintainers can resign, or be subject to a vote for removal at the behe
 - [kuznetsss](https://github.com/kuznetsss) (Ripple)
 - [legleux](https://github.com/legleux) (Ripple)
 - [PeterChen13579](https://github.com/PeterChen13579) (Ripple)
+- [mathbunnyru](https://github.com/mathbunnyru) (Ripple)
 
 ### Honorable ex-Maintainers
 

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/AmendmentCenterInterface.hpp"
@@ -44,6 +25,12 @@
 #include <string>
 #include <vector>
 
+/**
+ * @brief Declare a static WritingAmendmentKey member named after the amendment and register the
+ * amendment as supported by Clio.
+ *
+ * @param name The amendment name; used both as the member identifier and (stringized) as the key
+ */
 #define REGISTER(name)                                   \
     inline static impl::WritingAmendmentKey const name = \
         impl::WritingAmendmentKey(std::string(BOOST_PP_STRINGIZE(name)))
@@ -62,13 +49,12 @@ struct WritingAmendmentKey : AmendmentKey {
  */
 struct Amendments {
     // NOTE: if Clio wants to report it supports an Amendment it should be listed here.
-    // Whether an amendment is obsolete and/or supported by libxrpl is extracted directly from libxrpl.
-    // If an amendment is in the list below it just means Clio did whatever changes needed to support it.
-    // Most of the time it's going to be no changes at all.
+    // Whether an amendment is obsolete and/or supported by libxrpl is extracted directly from
+    // libxrpl. If an amendment is in the list below it just means Clio did whatever changes needed
+    // to support it. Most of the time it's going to be no changes at all.
 
     /** @cond */
     // NOLINTBEGIN(readability-identifier-naming)
-    REGISTER(OwnerPaysFee);
     REGISTER(Flow);
     REGISTER(FlowCross);
     REGISTER(fix1513);
@@ -145,6 +131,37 @@ struct Amendments {
     REGISTER(TokenEscrow);
     REGISTER(fixAMMv1_3);
     REGISTER(fixEnforceNFTokenTrustlineV2);
+    REGISTER(fixAMMClawbackRounding);
+    REGISTER(fixMPTDeliveredAmount);
+    REGISTER(fixPriceOracleOrder);
+    REGISTER(DynamicMPT);
+    REGISTER(fixDelegateV1_1);
+    REGISTER(fixDirectoryLimit);
+    REGISTER(fixIncludeKeyletFields);
+    REGISTER(fixTokenEscrowV1);
+    REGISTER(LendingProtocol);
+    REGISTER(MPTokensV2);
+    REGISTER(PermissionDelegationV1_1);
+    REGISTER(fixBatchInnerSigs);
+    REGISTER(fixCleanup3_1_3);
+    REGISTER(fixCleanup3_2_0);
+    REGISTER(ConfidentialTransfer);
+    REGISTER(LendingProtocolV1_1);
+    REGISTER(BatchV1_1);
+    REGISTER(Sponsor);
+    REGISTER(fixCleanup3_3_0);
+    REGISTER(fixCleanup3_4_0);
+
+    // These amendments are added because of libxrpl 3.5.0
+    REGISTER(fixBatchV1_2);
+    REGISTER(fixCleanup3_5_0);
+
+    // These amendments are added because of libxrpl 3.5.0, but they are not supported by xrpld
+    // 3.5.0 yet. They change the protocol, so Clio might need some work once xrpld supports them
+    REGISTER(ConfidentialMPTKeyRotation);
+    REGISTER(LendingProtocolV1_2);
+    REGISTER(SmartEscrow);
+    REGISTER(Cosign);
 
     // Obsolete but supported by libxrpl
     REGISTER(CryptoConditionsSuite);
@@ -153,6 +170,7 @@ struct Amendments {
     REGISTER(fixNFTokenNegOffer);
 
     // Retired amendments
+    REGISTER(OwnerPaysFee);  // Removed in xrpl 2.6.0 (https://github.com/XRPLF/xrpld/pull/5435)
     REGISTER(MultiSign);
     REGISTER(TrustSetAuth);
     REGISTER(FeeEscalation);
@@ -246,7 +264,11 @@ public:
      * @return A vector of bools representing enabled state for each of the given keys
      */
     [[nodiscard]] std::vector<bool>
-    isEnabled(boost::asio::yield_context yield, std::vector<AmendmentKey> const& keys, uint32_t seq) const final;
+    isEnabled(
+        boost::asio::yield_context yield,
+        std::vector<AmendmentKey> const& keys,
+        uint32_t seq
+    ) const final;
 
     /**
      * @brief Get an amendment
@@ -260,14 +282,14 @@ public:
     /**
      * @brief Get an amendment by its key
 
-     * @param key The amendment key from @see Amendments
+     * @param key The amendment key from @ref Amendments
      * @return The amendment as a const ref; asserts if the amendment is unknown
      */
     [[nodiscard]] Amendment const&
     operator[](AmendmentKey const& key) const final;
 
 private:
-    [[nodiscard]] std::optional<std::vector<ripple::uint256>>
+    [[nodiscard]] std::optional<std::vector<xrpl::uint256>>
     fetchAmendmentsList(boost::asio::yield_context yield, uint32_t seq) const;
 };
 

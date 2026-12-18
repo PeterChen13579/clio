@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/cassandra/Error.hpp"
@@ -48,13 +29,13 @@ class Handle {
     impl::Session session_;
 
 public:
-    using ResultOrErrorType = ResultOrError;
-    using MaybeErrorType = MaybeError;
-    using FutureWithCallbackType = FutureWithCallback;
-    using FutureType = Future;
-    using StatementType = Statement;
-    using PreparedStatementType = PreparedStatement;
-    using ResultType = Result;
+    using ResultOrErrorType = ResultOrError;            ///< A query result or an error
+    using MaybeErrorType = MaybeError;                  ///< Success or an error
+    using FutureWithCallbackType = FutureWithCallback;  ///< Future that invokes a callback
+    using FutureType = Future;                          ///< Future of an asynchronous query
+    using StatementType = Statement;                    ///< A simple or bound statement
+    using PreparedStatementType = PreparedStatement;    ///< A prepared statement
+    using ResultType = Result;                          ///< A query result
 
     /**
      * @brief Construct a new handle from a Settings object.
@@ -99,7 +80,7 @@ public:
     connect() const;
 
     /**
-     * @brief Connect to the the specified keyspace asynchronously.
+     * @brief Connect to the specified keyspace asynchronously.
      *
      * @param keyspace The keyspace to use
      * @return A future
@@ -133,11 +114,11 @@ public:
      *
      * @return Possibly an error
      */
-    [[maybe_unused]] MaybeErrorType
+    [[nodiscard]] [[maybe_unused]] MaybeErrorType
     disconnect() const;
 
     /**
-     * @brief Reconnect to the the specified keyspace asynchronously.
+     * @brief Reconnect to the specified keyspace asynchronously.
      *
      * @param keyspace The keyspace to use
      * @return A future
@@ -159,6 +140,7 @@ public:
     /**
      * @brief Execute a simple query with optional args asynchronously.
      *
+     * @tparam Args The types of the arguments to bind
      * @param query The query to execute
      * @param args The arguments to bind for execution
      * @return A future
@@ -167,7 +149,7 @@ public:
     [[nodiscard]] FutureType
     asyncExecute(std::string_view query, Args&&... args) const
     {
-        auto statement = StatementType{query, std::forward<Args>(args)...};
+        auto const statement = StatementType{query, std::forward<Args>(args)...};
         return cass_session_execute(session_, statement);
     }
 
@@ -176,12 +158,13 @@ public:
      *
      * See asyncExecute(std::string_view, Args&&...) const for how this works.
      *
+     * @tparam Args The types of the arguments to bind
      * @param query The query to execute
      * @param args The arguments to bind for execution
      * @return The result or an error
      */
     template <typename... Args>
-    [[maybe_unused]] ResultOrErrorType
+    [[nodiscard]] [[maybe_unused]] ResultOrErrorType
     execute(std::string_view query, Args&&... args) const
     {
         return asyncExecute<Args...>(query, std::forward<Args>(args)...).get();
@@ -208,12 +191,13 @@ public:
      * @param statements The statements to execute
      * @return Possibly an error
      */
-    [[maybe_unused]] MaybeErrorType
+    [[nodiscard]] [[maybe_unused]] MaybeErrorType
     executeEach(std::vector<StatementType> const& statements) const;
 
     /**
      * @brief Execute a prepared statement with optional args asynchronously.
      *
+     * @tparam Args The types of the arguments to bind
      * @param statement The prepared statement to execute
      * @param args The arguments to bind for execution
      * @return A future
@@ -222,7 +206,7 @@ public:
     [[nodiscard]] FutureType
     asyncExecute(PreparedStatementType const& statement, Args&&... args) const
     {
-        auto bound = statement.bind<Args...>(std::forward<Args>(args)...);
+        auto const bound = statement.bind<Args...>(std::forward<Args>(args)...);
         return cass_session_execute(session_, bound);
     }
 
@@ -231,6 +215,7 @@ public:
      *
      * See asyncExecute(std::vector<StatementType> const&, Args&&...) const for how this works.
      *
+     * @tparam Args The types of the arguments to bind
      * @param statement The prepared statement to bind and execute
      * @param args The arguments to bind for execution
      * @return The result or an error
@@ -269,7 +254,7 @@ public:
      * @param statement The statement to execute
      * @return The result or an error
      */
-    [[maybe_unused]] ResultOrErrorType
+    [[nodiscard]] [[maybe_unused]] ResultOrErrorType
     execute(StatementType const& statement) const;
 
     /**
@@ -289,23 +274,27 @@ public:
      * @param statements The statements to execute
      * @return Possibly an error
      */
-    [[maybe_unused]] MaybeErrorType
+    [[nodiscard]] [[maybe_unused]] MaybeErrorType
     execute(std::vector<StatementType> const& statements) const;
 
     /**
-     * @brief Execute a batch of (bound or simple) statements asynchronously with a completion callback.
+     * @brief Execute a batch of (bound or simple) statements asynchronously with a completion
+     * callback.
      *
      * @param statements The statements to execute
      * @param cb The callback to execute when data is ready
      * @return A future that holds onto the callback provided
      */
     [[nodiscard]] FutureWithCallbackType
-    asyncExecute(std::vector<StatementType> const& statements, std::function<void(ResultOrErrorType)>&& cb) const;
+    asyncExecute(
+        std::vector<StatementType> const& statements,
+        std::function<void(ResultOrErrorType)>&& cb
+    ) const;
 
     /**
      * @brief Prepare a statement.
      *
-     * @param query
+     * @param query The CQL query to prepare
      * @return A prepared statement
      * @throws std::runtime_error with underlying error description on failure
      */
@@ -314,8 +303,8 @@ public:
 };
 
 /**
- * @brief Extracts the results into series of std::tuple<Types...> by creating a simple wrapper with an STL input
- * iterator inside.
+ * @brief Extracts the results into series of std::tuple<Types...> by creating a simple wrapper with
+ * an STL input iterator inside.
  *
  * You can call .begin() and .end() in order to iterate as usual.
  * This also means that you can use it in a range-based for or with some algorithms.

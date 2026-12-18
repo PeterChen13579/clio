@@ -1,23 +1,6 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
+
+#include "util/ScopeGuard.hpp"
 
 #include <boost/asio/associated_executor.hpp>
 #include <boost/asio/bind_cancellation_slot.hpp>
@@ -28,17 +11,24 @@
 #include <boost/system/detail/error_code.hpp>
 #include <boost/system/errc.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <memory>
+#include <utility>
 
 namespace util {
 
 /**
  * @brief Perform a coroutine operation with a timeout.
  *
- * @tparam Operation The operation type to perform. Must be a callable accepting yield context with bound cancellation
- * token.
+ * A composed operation (e.g. a websocket write made of several socket writes) only forwards the
+ * cancellation to its pending sub-operation, so a cancellation emitted in between them is lost.
+ * Therefore, once the timeout expires, the cancellation is emitted again until the operation
+ * completes, backing off in case the operation ignores it.
+ *
+ * @tparam Operation The operation type to perform. Must be a callable accepting yield context with
+ * bound cancellation token.
  * @param operation The operation to perform.
  * @param yield The yield context.
  * @param timeout The timeout duration.
@@ -46,20 +36,42 @@ namespace util {
  */
 template <typename Operation>
 boost::system::error_code
-withTimeout(Operation&& operation, boost::asio::yield_context yield, std::chrono::steady_clock::duration timeout)
+withTimeout(
+    Operation&& operation,
+    boost::asio::yield_context yield,
+    std::chrono::steady_clock::duration timeout
+)
 {
+    static constexpr auto kInitialRetryInterval = std::chrono::milliseconds{1};
+    static constexpr auto kMaxRetryInterval = std::chrono::seconds{1};
+
     boost::system::error_code error;
-    auto operationCompleted = std::make_shared<bool>(false);
+    auto const operationCompleted = std::make_shared<bool>(false);
+    // Stops the timer handler from using this frame, even if the operation throws
+    ScopeGuard const completionGuard{[operationCompleted] { *operationCompleted = true; }};
     boost::asio::cancellation_signal cancellationSignal;
-    auto cyield = boost::asio::bind_cancellation_slot(cancellationSignal.slot(), yield[error]);
+    auto const cyield =
+        boost::asio::bind_cancellation_slot(cancellationSignal.slot(), yield[error]);
 
     boost::asio::steady_timer timer{boost::asio::get_associated_executor(cyield), timeout};
-    timer.async_wait([&cancellationSignal, operationCompleted](boost::system::error_code errorCode) {
-        if (!errorCode and !*operationCompleted)
+    timer.async_wait(
+        [&cancellationSignal,
+         &timer,
+         operationCompleted,
+         retryInterval = std::chrono::steady_clock::duration{kInitialRetryInterval}](
+            this auto&& self, boost::system::error_code errorCode
+        ) -> void {
+            if (errorCode or *operationCompleted)
+                return;
+
             cancellationSignal.emit(boost::asio::cancellation_type::terminal);
-    });
+            timer.expires_after(retryInterval);
+            retryInterval =
+                std::min<std::chrono::steady_clock::duration>(retryInterval * 2, kMaxRetryInterval);
+            timer.async_wait(std::forward<decltype(self)>(self));
+        }
+    );
     operation(cyield);
-    *operationCompleted = true;
 
     // Map error code to timeout
     if (error == boost::system::errc::operation_canceled) {

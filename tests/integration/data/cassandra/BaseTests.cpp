@@ -1,29 +1,9 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/cassandra/Handle.hpp"
 #include "data/cassandra/Types.hpp"
-#include "util/LoggerFixtures.hpp"
 
 #include <TestGlobals.hpp>
 #include <cassandra.h>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -41,7 +21,7 @@ using namespace std;
 
 using namespace data::cassandra;
 
-class BackendCassandraBaseTest : public NoLoggerFixture {
+class BackendCassandraBaseTest : public virtual ::testing::Test {
 protected:
     static Handle
     createHandle(std::string_view contactPoints, std::string_view keyspace)
@@ -130,7 +110,8 @@ TEST_F(BackendCassandraBaseTest, ConnectionFailTimeout)
 {
     Settings settings;
     settings.connectionTimeout = std::chrono::milliseconds{30};
-    settings.connectionInfo = Settings::ContactPoints{.contactPoints = "127.0.0.2", .port = std::nullopt};
+    settings.connectionInfo =
+        Settings::ContactPoints{.contactPoints = "128.0.2.1", .port = std::nullopt};
 
     Handle const handle{settings};
     auto const f = handle.asyncConnect();
@@ -139,7 +120,9 @@ TEST_F(BackendCassandraBaseTest, ConnectionFailTimeout)
     ASSERT_FALSE(res);
 
     // scylla and cassandra produce different text
-    EXPECT_TRUE(res.error().message().starts_with("No hosts available: Underlying connection error:"));
+    EXPECT_TRUE(
+        res.error().message().starts_with("No hosts available: Underlying connection error:")
+    );
     EXPECT_EQ(res.error().code(), CASS_ERROR_LIB_NO_HOSTS_AVAILABLE);
 }
 
@@ -148,7 +131,8 @@ TEST_F(BackendCassandraBaseTest, FutureCallback)
     Handle const handle{TestGlobals::instance().backendHost};
     ASSERT_TRUE(handle.connect());
 
-    auto const statement = handle.prepare("SELECT keyspace_name FROM system_schema.keyspaces").bind();
+    auto const statement =
+        handle.prepare("SELECT keyspace_name FROM system_schema.keyspaces").bind();
 
     bool complete = false;
     auto const f = handle.asyncExecute(statement, [&complete](auto const res) {
@@ -169,7 +153,8 @@ TEST_F(BackendCassandraBaseTest, FutureCallbackSurviveMove)
     Handle const handle{TestGlobals::instance().backendHost};
     ASSERT_TRUE(handle.connect());
 
-    auto const statement = handle.prepare("SELECT keyspace_name FROM system_schema.keyspaces").bind();
+    auto const statement =
+        handle.prepare("SELECT keyspace_name FROM system_schema.keyspaces").bind();
 
     bool complete = false;
     std::vector<FutureWithCallback> futures;
@@ -245,8 +230,8 @@ TEST_F(BackendCassandraBaseTest, CreateTableWithStrings)
         "fifth",
     };
 
-    auto handle = createHandle(TestGlobals::instance().backendHost, "test");
-    auto q1 = fmt::format(
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test");
+    auto const q1 = fmt::format(
         R"(
             CREATE TABLE IF NOT EXISTS strings (hash blob PRIMARY KEY, sequence bigint)
             WITH default_time_to_live = {}
@@ -261,7 +246,7 @@ TEST_F(BackendCassandraBaseTest, CreateTableWithStrings)
     }
 
     std::string const q2 = "INSERT INTO strings (hash, sequence) VALUES (?, ?)";
-    auto insert = handle.prepare(q2);
+    auto const insert = handle.prepare(q2);
 
     // write data
     {
@@ -310,7 +295,7 @@ TEST_F(BackendCassandraBaseTest, BatchInsert)
         "fifth",
     };
 
-    auto handle = createHandle(TestGlobals::instance().backendHost, "test");
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test");
     auto const q1 = fmt::format(
         R"(
             CREATE TABLE IF NOT EXISTS strings (hash blob PRIMARY KEY, sequence bigint)
@@ -358,6 +343,53 @@ TEST_F(BackendCassandraBaseTest, BatchInsert)
     dropKeyspace(handle, "test");
 }
 
+TEST_F(BackendCassandraBaseTest, StatementPagingStateReadsAllPages)
+{
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test_paging_state");
+    auto const create = fmt::format(
+        R"(
+            CREATE TABLE IF NOT EXISTS strings (hash blob PRIMARY KEY, sequence bigint)
+              WITH default_time_to_live = {}
+        )",
+        5000
+    );
+    ASSERT_TRUE(handle.execute(create));
+
+    auto const insert = handle.prepare("INSERT INTO strings (hash, sequence) VALUES (?, ?)");
+    std::vector<Statement> statements;
+    statements.push_back(insert.bind(std::string{"first"}, 1));
+    statements.push_back(insert.bind(std::string{"second"}, 2));
+    statements.push_back(insert.bind(std::string{"third"}, 3));
+    ASSERT_TRUE(handle.execute(statements));
+
+    auto const select = handle.prepare("SELECT hash, sequence FROM strings").bind();
+    select.setPagingSize(1);
+
+    std::vector<std::string> hashes;
+    bool sawMorePages = false;
+    for (;;) {
+        auto const res = handle.execute(select);
+        ASSERT_TRUE(res) << res.error();
+        auto const& results = res.value();
+
+        for (auto const& [hash, seq] : extract<std::string, std::int64_t>(results)) {
+            hashes.push_back(hash);
+            EXPECT_GT(seq, 0);
+        }
+
+        if (not results.hasMorePages())
+            break;
+
+        sawMorePages = true;
+        select.setPagingState(results);
+    }
+
+    EXPECT_TRUE(sawMorePages);
+    std::ranges::sort(hashes);
+    EXPECT_EQ(hashes, (std::vector<std::string>{"first", "second", "third"}));
+    dropKeyspace(handle, "test_paging_state");
+}
+
 TEST_F(BackendCassandraBaseTest, BatchInsertAsync)
 {
     using std::to_string;
@@ -369,7 +401,7 @@ TEST_F(BackendCassandraBaseTest, BatchInsertAsync)
         "fifth",
     };
 
-    auto handle = createHandle(TestGlobals::instance().backendHost, "test");
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test");
     auto const q1 = fmt::format(
         R"(
             CREATE TABLE IF NOT EXISTS strings (hash blob PRIMARY KEY, sequence bigint)
@@ -415,7 +447,7 @@ TEST_F(BackendCassandraBaseTest, BatchInsertAsync)
 
 TEST_F(BackendCassandraBaseTest, AlterTableAddColumn)
 {
-    auto handle = createHandle(TestGlobals::instance().backendHost, "test");
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test");
     auto const q1 = fmt::format(
         R"(
             CREATE TABLE IF NOT EXISTS strings (hash blob PRIMARY KEY, sequence bigint)
@@ -433,7 +465,7 @@ TEST_F(BackendCassandraBaseTest, AlterTableAddColumn)
 
 TEST_F(BackendCassandraBaseTest, AlterTableMoveToNewTable)
 {
-    auto handle = createHandle(TestGlobals::instance().backendHost, "test");
+    auto const handle = createHandle(TestGlobals::instance().backendHost, "test");
     prepStringsTable(handle);
 
     auto const newTable = fmt::format(
@@ -447,7 +479,8 @@ TEST_F(BackendCassandraBaseTest, AlterTableMoveToNewTable)
 
     // now migrate data; tmp column will just get the sequence number + 1 stored
     std::vector<Statement> migrationStatements;
-    auto const migrationInsert = handle.prepare("INSERT INTO strings_v2 (hash, sequence, tmp) VALUES (?, ?, ?)");
+    auto const migrationInsert =
+        handle.prepare("INSERT INTO strings_v2 (hash, sequence, tmp) VALUES (?, ?, ?)");
 
     auto const res = handle.execute("SELECT hash, sequence FROM strings");
     ASSERT_TRUE(res);

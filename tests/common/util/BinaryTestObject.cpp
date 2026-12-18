@@ -1,27 +1,8 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/BinaryTestObject.hpp"
 
 #include "data/DBHelpers.hpp"
-#include "etlng/Models.hpp"
-#include "etlng/impl/Extraction.hpp"
+#include "etl/Models.hpp"
+#include "etl/impl/Extraction.hpp"
 #include "util/StringUtils.hpp"
 #include "util/TestObject.hpp"
 
@@ -31,12 +12,12 @@
 #include <xrpl/basics/StringUtilities.h>
 #include <xrpl/basics/base_uint.h>
 #include <xrpl/proto/org/xrpl/rpc/v1/get_ledger.pb.h>
-#include <xrpl/protocol/AccountID.h>
 #include <xrpl/protocol/Indexes.h>
 #include <xrpl/protocol/STTx.h>
 #include <xrpl/protocol/Serializer.h>
 #include <xrpl/protocol/TxFormats.h>
 #include <xrpl/protocol/TxMeta.h>
+#include <xrpl/protocol/digest.h>
 
 #include <optional>
 #include <string>
@@ -44,8 +25,8 @@
 
 namespace {
 
-constinit auto const kSEQ = 30;
-constinit auto const kRAW_HEADER =
+constinit auto const kSeq = 30;
+constinit auto const kRawHeader =
     "03C3141A01633CD656F91B4EBB5EB89B791BD34DBC8A04BB6F407C5335BC54351E"
     "DD733898497E809E04074D14D271E4832D7888754F9230800761563A292FA2315A"
     "6DB6FE30CC5909B285080FCD6773CC883F9FE0EE4D439340AC592AADB973ED3CF5"
@@ -62,20 +43,20 @@ createTxAndMetaBlobs(std::string metaStr, std::string txnStr)
     return {hexStringToBinaryString(metaStr), hexStringToBinaryString(txnStr)};
 }
 
-std::pair<ripple::STTx, ripple::TxMeta>
+std::pair<xrpl::STTx, xrpl::TxMeta>
 createTxAndMeta(std::string hashStr, std::string metaStr, std::string txnStr)
 {
-    ripple::uint256 hash;
+    xrpl::uint256 hash;
     EXPECT_TRUE(hash.parseHex(hashStr));
 
     auto const [metaBlob, txnBlob] = createTxAndMetaBlobs(metaStr, txnStr);
 
-    ripple::SerialIter it{txnBlob.data(), txnBlob.size()};
-    return {ripple::STTx{it}, ripple::TxMeta{hash, kSEQ, metaBlob}};
+    xrpl::SerialIter it{txnBlob.data(), txnBlob.size()};
+    return {xrpl::STTx{it}, xrpl::TxMeta{hash, kSeq, xrpl::Blob{metaBlob.begin(), metaBlob.end()}}};
 }
 
-etlng::model::Transaction
-createTransaction(ripple::TxType type, std::string hashStr, std::string metaStr, std::string txnStr)
+etl::model::Transaction
+createTransaction(xrpl::TxType type, std::string hashStr, std::string metaStr, std::string txnStr)
 {
     auto const [sttx, meta] = createTxAndMeta(hashStr, metaStr, txnStr);
     return {
@@ -83,96 +64,128 @@ createTransaction(ripple::TxType type, std::string hashStr, std::string metaStr,
         .metaRaw = "",
         .sttx = sttx,
         .meta = meta,
-        .id = ripple::uint256{"0000000000000000000000000000000000000000000000000000000000000001"},
+        .id = xrpl::uint256{"0000000000000000000000000000000000000000000000000000000000000001"},
         .key = "0000000000000000000000000000000000000000000000000000000000000001",
-        .type = type
+        .type = type,
     };
 }
 
-etlng::model::Object
-createObject(etlng::model::Object::ModType modType, std::string key)
+etl::model::Object
+createObject(etl::model::Object::ModType modType, std::string key)
 {
     // random object taken from initial ledger load
-    static constinit auto const kOBJ_PRED = "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960A";
-    static constinit auto const kOBJ_SUCC = "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960F";
-    static constinit auto const kOBJ_BLOB =
-        "11007222002200002504270918370000000000000C4538000000000000000A554D94799200CC37EFAF45DA76704ED3CBEDBB4B4FCD"
-        "56E9CBA5399EB40A7B3BEC629546DD24CDB4C0004C4A50590000000000000000000000000000000000000000000000000000000000"
-        "000000000000016680000000000000004C4A505900000000000000000000000000000000368480B7780E3DCF5D062A7BB54129F42F"
-        "8BB63367D6C38D7EA4C680004C4A505900000000000000000000000000000000C8056BA4E36038A8A0D2C0A86963153E95A84D56";
+    static constinit auto const kObjPred =
+        "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960A";
+    static constinit auto const kObjSucc =
+        "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960F";
+    static constinit auto const kObjBlob =
+        "11007222002200002504270918370000000000000C4538000000000000000A554D94799200CC37EFAF45DA7670"
+        "4ED3CBEDBB4B4FCD"
+        "56E9CBA5399EB40A7B3BEC629546DD24CDB4C0004C4A5059000000000000000000000000000000000000000000"
+        "0000000000000000"
+        "000000000000016680000000000000004C4A505900000000000000000000000000000000368480B7780E3DCF5D"
+        "062A7BB54129F42F"
+        "8BB63367D6C38D7EA4C680004C4A505900000000000000000000000000000000C8056BA4E36038A8A0D2C0A869"
+        "63153E95A84D56";
 
     return {
         .key = binaryStringToUint256(hexStringToBinaryString(key)),
         .keyRaw = hexStringToBinaryString(key),
-        .data = modType == etlng::model::Object::ModType::Deleted ? ripple::Blob{} : *ripple::strUnHex(kOBJ_BLOB),
-        .dataRaw = modType == etlng::model::Object::ModType::Deleted ? "" : hexStringToBinaryString(kOBJ_BLOB),
-        .successor = hexStringToBinaryString(kOBJ_SUCC),
-        .predecessor = hexStringToBinaryString(kOBJ_PRED),
+        .data = modType == etl::model::Object::ModType::Deleted
+            ? xrpl::Blob{}
+            : *xrpl::strUnHex(kObjBlob),  // NOLINT(bugprone-unchecked-optional-access)
+        .dataRaw = modType == etl::model::Object::ModType::Deleted
+            ? ""
+            : hexStringToBinaryString(kObjBlob),
+        .successor = hexStringToBinaryString(kObjSucc),
+        .predecessor = hexStringToBinaryString(kObjPred),
         .type = modType,
     };
 }
 
-etlng::model::Object
-createObjectWithBookBase(etlng::model::Object::ModType modType, std::string key)
+etl::model::Object
+createObjectWithBookBase(etl::model::Object::ModType modType, std::string key)
 {
     // random object taken from initial ledger load
-    static constinit auto const kOBJ_PRED = "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960A";
-    static constinit auto const kOBJ_SUCC = "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960F";
-    static constinit auto const kOBJ_BLOB =
-        "11006422000000022505A681E855B4E076DD06D6D583804F9DC94F641337ECB97F71860300EEC17E530A2001D6C9583FFBFAD704E299BE"
-        "3E544090ECCB12AF45FD03CAEEA852E5048E57F48FD45B505A0008138882D0F98C64A1A0E6D15053589771AD08B8C13D5384FBDAE20000"
+    static constinit auto const kObjPred =
+        "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960A";
+    static constinit auto const kObjSucc =
+        "B00AA769C00726371689ED66A7CF57C2502F1BF4BDFF2ACADF67A2A7B5E8960F";
+    static constinit auto const kObjBlob =
+        "11006422000000022505A681E855B4E076DD06D6D583804F9DC94F641337ECB97F71860300EEC17E530A2001D6"
+        "C9583FFBFAD704E299BE"
+        "3E544090ECCB12AF45FD03CAEEA852E5048E57F48FD45B505A0008138882D0F98C64A1A0E6D15053589771AD08"
+        "B8C13D5384FBDAE20000"
         "0948011320AC38AE866862CF5A8AF3578C600CEE8BFB894596584B60C0FFA7D22248E33CC3";
 
     return {
         .key = binaryStringToUint256(hexStringToBinaryString(key)),
         .keyRaw = hexStringToBinaryString(key),
-        .data = modType == etlng::model::Object::ModType::Deleted ? ripple::Blob{} : *ripple::strUnHex(kOBJ_BLOB),
-        .dataRaw = modType == etlng::model::Object::ModType::Deleted ? "" : hexStringToBinaryString(kOBJ_BLOB),
-        .successor = hexStringToBinaryString(kOBJ_SUCC),
-        .predecessor = hexStringToBinaryString(kOBJ_PRED),
+        .data = modType == etl::model::Object::ModType::Deleted
+            ? xrpl::Blob{}
+            : *xrpl::strUnHex(kObjBlob),  // NOLINT(bugprone-unchecked-optional-access)
+        .dataRaw = modType == etl::model::Object::ModType::Deleted
+            ? ""
+            : hexStringToBinaryString(kObjBlob),
+        .successor = hexStringToBinaryString(kObjSucc),
+        .predecessor = hexStringToBinaryString(kObjPred),
         .type = modType,
     };
 }
 
-etlng::model::Object
+etl::model::Object
 createObjectWithTwoNFTs()
 {
     std::string const url1 = "abcd1";
     std::string const url2 = "abcd2";
-    ripple::Blob const uri1Blob(url1.begin(), url1.end());
-    ripple::Blob const uri2Blob(url2.begin(), url2.end());
+    xrpl::Blob const uri1Blob(url1.begin(), url1.end());
+    xrpl::Blob const uri2Blob(url2.begin(), url2.end());
 
-    constexpr auto kACCOUNT = "rM2AGCCCRb373FRuD8wHyUwUsh2dV4BW5Q";
-    constexpr auto kNFT_ID = "0008013AE1CD8B79A8BCB52335CD40DE97401B2D60A828720000099B00000000";
-    constexpr auto kNFT_ID2 = "05FB0EB4B899F056FA095537C5817163801F544BAFCEA39C995D76DB4D16F9DA";
+    constexpr auto kAccount = "rM2AGCCCRb373FRuD8wHyUwUsh2dV4BW5Q";
+    constexpr auto kNftId = "0008013AE1CD8B79A8BCB52335CD40DE97401B2D60A828720000099B00000000";
+    constexpr auto kNftID2 = "05FB0EB4B899F056FA095537C5817163801F544BAFCEA39C995D76DB4D16F9DA";
 
-    auto const nftPage = createNftTokenPage({{kNFT_ID, url1}, {kNFT_ID2, url2}}, std::nullopt);
+    auto const nftPage = createNftTokenPage({{kNftId, url1}, {kNftID2, url2}}, std::nullopt);
     auto const serializerNftPage = nftPage.getSerializer();
+    auto const account = getAccountIdWithString(kAccount);
 
-    auto const account = getAccountIdWithString(kACCOUNT);
+    // key is a token made up from owner's account ID followed by unused (in Clio) value described
+    // here:
+    // https://github.com/XRPLF/XRPL-Standards/tree/master/XLS-0020-non-fungible-tokens#tokenpage-id-format
+    constexpr auto kExtraBytes = "000000000000";
+    auto const key = std::string(std::begin(account), std::end(account)) + kExtraBytes;
+
     return {
         .key = {},
-        .keyRaw = std::string(reinterpret_cast<char const*>(account.data()), ripple::AccountID::size()),
+        .keyRaw = key,
         .data = {},
-        .dataRaw =
-            std::string(static_cast<char const*>(serializerNftPage.getDataPtr()), serializerNftPage.getDataLength()),
+        .dataRaw = std::string(
+            static_cast<char const*>(serializerNftPage.getDataPtr()),
+            serializerNftPage.getDataLength()
+        ),
         .successor = "",
         .predecessor = "",
-        .type = etlng::model::Object::ModType::Created,
+        .type = etl::model::Object::ModType::Created,
     };
 }
 
-etlng::model::Object
+etl::model::Object
 createObjectWithMPT()
 {
-    constexpr auto kACCOUNT = "rM2AGCCCRb373FRuD8wHyUwUsh2dV4BW5Q";
+    constexpr auto kAccount = "rM2AGCCCRb373FRuD8wHyUwUsh2dV4BW5Q";
 
-    auto const account = getAccountIdWithString(kACCOUNT);
-    auto const mptokenObject = createMpTokenObject(kACCOUNT, ripple::makeMptID(2, getAccountIdWithString(kACCOUNT)));
+    auto const account = getAccountIdWithString(kAccount);
+    auto const mptID = xrpl::makeMptID(2, getAccountIdWithString(kAccount));
+    auto const mptokenObject = createMpTokenObject(kAccount, mptID);
+
+    // key is a token made up from several fields described here:
+    // https://github.com/XRPLF/XRPL-Standards/tree/master/XLS-0033-multi-purpose-tokens#2121-mptoken-ledger-identifier
+    constexpr auto kSpaceKey = 0x007F;
+    auto const keySha512Half = xrpl::sha512Half(kSpaceKey, mptID, account);
 
     return {
         .key = {},
-        .keyRaw = std::string(reinterpret_cast<char const*>(account.data()), ripple::AccountID::size()),
+        .keyRaw = std::string(std::begin(keySha512Half), std::end(keySha512Half)),
         .data = {},
         .dataRaw = std::string(
             static_cast<char const*>(mptokenObject.getSerializer().getDataPtr()),
@@ -180,27 +193,29 @@ createObjectWithMPT()
         ),
         .successor = "",
         .predecessor = "",
-        .type = etlng::model::Object::ModType::Created,
+        .type = etl::model::Object::ModType::Created,
     };
 }
 
-etlng::model::BookSuccessor
+etl::model::BookSuccessor
 createSuccessor()
 {
     return {
-        .firstBook =
-            uint256ToString(ripple::uint256{"A000000000000000000000000000000000000000000000000000000000000000"}),
-        .bookBase =
-            uint256ToString(ripple::uint256{"A000000000000000000000000000000000000000000000000000000000000001"}),
+        .firstBook = uint256ToString(
+            xrpl::uint256{"A000000000000000000000000000000000000000000000000000000000000000"}
+        ),
+        .bookBase = uint256ToString(
+            xrpl::uint256{"A000000000000000000000000000000000000000000000000000000000000001"}
+        ),
     };
 }
 
-etlng::impl::PBLedgerResponseType
+etl::impl::PBLedgerResponseType
 createDataAndDiff()
 {
-    auto const rawHeaderBlob = hexStringToBinaryString(kRAW_HEADER);
+    auto const rawHeaderBlob = hexStringToBinaryString(kRawHeader);
 
-    auto res = etlng::impl::PBLedgerResponseType();
+    auto res = etl::impl::PBLedgerResponseType();
     res.set_ledger_header(rawHeaderBlob);
     res.set_objects_included(true);
     res.set_object_neighbors_included(true);
@@ -241,12 +256,12 @@ createDataAndDiff()
     return res;
 }
 
-etlng::impl::PBLedgerResponseType
+etl::impl::PBLedgerResponseType
 createData()
 {
-    auto const rawHeaderBlob = hexStringToBinaryString(kRAW_HEADER);
+    auto const rawHeaderBlob = hexStringToBinaryString(kRawHeader);
 
-    auto res = etlng::impl::PBLedgerResponseType();
+    auto res = etl::impl::PBLedgerResponseType();
     res.set_ledger_header(rawHeaderBlob);
     res.set_objects_included(false);
     res.set_object_neighbors_included(false);

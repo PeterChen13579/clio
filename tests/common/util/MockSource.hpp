@@ -1,28 +1,10 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
 #pragma once
 
-#include "data/BackendInterface.hpp"
+#include "etl/InitialLoadObserverInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "etl/NetworkValidatedLedgersInterface.hpp"
 #include "etl/Source.hpp"
 #include "feed/SubscriptionManagerInterface.hpp"
-#include "rpc/Errors.hpp"
 #include "util/config/ObjectView.hpp"
 
 #include <boost/asio/io_context.hpp>
@@ -33,6 +15,7 @@
 #include <grpcpp/support/status.h>
 #include <gtest/gtest.h>
 #include <org/xrpl/rpc/v1/get_ledger.pb.h>
+#include <rpcspec/Errors.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -60,13 +43,21 @@ struct MockSource : etl::SourceBase {
         (uint32_t, bool, bool),
         (override)
     );
-    MOCK_METHOD((std::pair<std::vector<std::string>, bool>), loadInitialLedger, (uint32_t, uint32_t), (override));
-
-    using ForwardToRippledReturnType = std::expected<boost::json::object, rpc::ClioError>;
     MOCK_METHOD(
-        ForwardToRippledReturnType,
-        forwardToRippled,
-        (boost::json::object const&, std::optional<std::string> const&, std::string_view, boost::asio::yield_context),
+        etl::InitialLedgerLoadResult,
+        loadInitialLedger,
+        (uint32_t, uint32_t, etl::InitialLoadObserverInterface&),
+        (override)
+    );
+
+    using ForwardToXrpldReturnType = std::expected<boost::json::object, rpc::ClioError>;
+    MOCK_METHOD(
+        ForwardToXrpldReturnType,
+        forwardToXrpld,
+        (boost::json::object const&,
+         std::optional<std::string> const&,
+         std::string_view,
+         boost::asio::yield_context),
         (const, override)
     );
 };
@@ -95,7 +86,7 @@ public:
         mock_->stop(yield);
     }
 
-    bool
+    [[nodiscard]] bool
     isConnected() const override
     {
         return mock_->isConnected();
@@ -107,19 +98,19 @@ public:
         mock_->setForwarding(isForwarding);
     }
 
-    boost::json::object
+    [[nodiscard]] boost::json::object
     toJson() const override
     {
         return mock_->toJson();
     }
 
-    std::string
+    [[nodiscard]] std::string
     toString() const override
     {
         return mock_->toString();
     }
 
-    bool
+    [[nodiscard]] bool
     hasLedger(uint32_t sequence) const override
     {
         return mock_->hasLedger(sequence);
@@ -131,21 +122,25 @@ public:
         return mock_->fetchLedger(sequence, getObjects, getObjectNeighbors);
     }
 
-    std::pair<std::vector<std::string>, bool>
-    loadInitialLedger(uint32_t sequence, uint32_t maxLedger) override
+    etl::InitialLedgerLoadResult
+    loadInitialLedger(
+        uint32_t sequence,
+        uint32_t maxLedger,
+        etl::InitialLoadObserverInterface& observer
+    ) override
     {
-        return mock_->loadInitialLedger(sequence, maxLedger);
+        return mock_->loadInitialLedger(sequence, maxLedger, observer);
     }
 
-    std::expected<boost::json::object, rpc::ClioError>
-    forwardToRippled(
+    [[nodiscard]] std::expected<boost::json::object, rpc::ClioError>
+    forwardToXrpld(
         boost::json::object const& request,
-        std::optional<std::string> const& forwardToRippledClientIp,
+        std::optional<std::string> const& forwardToXrpldClientIp,
         std::string_view xUserValue,
         boost::asio::yield_context yield
     ) const override
     {
-        return mock_->forwardToRippled(request, forwardToRippledClientIp, xUserValue, yield);
+        return mock_->forwardToXrpld(request, forwardToXrpldClientIp, xUserValue, yield);
     }
 };
 
@@ -174,7 +169,6 @@ public:
             .WillByDefault([this](
                                util::config::ObjectView const&,
                                boost::asio::io_context&,
-                               std::shared_ptr<BackendInterface>,
                                std::shared_ptr<feed::SubscriptionManagerInterface>,
                                std::shared_ptr<etl::NetworkValidatedLedgersInterface>,
                                std::chrono::steady_clock::duration,
@@ -182,12 +176,16 @@ public:
                                etl::SourceBase::OnDisconnectHook onDisconnect,
                                etl::SourceBase::OnLedgerClosedHook onLedgerClosed
                            ) {
-                auto it = std::ranges::find_if(mockData_, [](auto const& d) { return not d.callbacks.has_value(); });
-                [&]() { ASSERT_NE(it, mockData_.end()) << "Make source called more than expected"; }();
+                auto it = std::ranges::find_if(mockData_, [](auto const& d) {
+                    return not d.callbacks.has_value();
+                });
+                [&] {
+                    ASSERT_NE(it, mockData_.end()) << "Make source called more than expected";
+                }();
                 it->callbacks = MockSourceCallbacks{
                     .onDisconnect = std::move(onDisconnect),
                     .onConnect = std::move(onConnect),
-                    .onLedgerClosed = std::move(onLedgerClosed)
+                    .onLedgerClosed = std::move(onLedgerClosed),
                 };
 
                 return std::make_unique<MockSourceWrapper<MockType>>(it->source);
@@ -199,7 +197,9 @@ public:
     {
         mockData_.clear();
         mockData_.reserve(numSources);
-        std::ranges::generate_n(std::back_inserter(mockData_), numSources, [] { return MockSourceData<MockType>{}; });
+        std::ranges::generate_n(std::back_inserter(mockData_), numSources, [] {
+            return MockSourceData<MockType>{};
+        });
     }
 
     template <typename... Args>
@@ -214,7 +214,6 @@ public:
         makeSource,
         (util::config::ObjectView const&,
          boost::asio::io_context&,
-         std::shared_ptr<BackendInterface>,
          std::shared_ptr<feed::SubscriptionManagerInterface>,
          std::shared_ptr<etl::NetworkValidatedLedgersInterface>,
          std::chrono::steady_clock::duration,
@@ -233,8 +232,8 @@ public:
     callbacksAt(size_t index)
     {
         auto& callbacks = mockData_.at(index).callbacks;
-        [&]() { ASSERT_TRUE(callbacks.has_value()) << "Callbacks not set"; }();
-        return *callbacks;
+        [&] { ASSERT_TRUE(callbacks.has_value()) << "Callbacks not set"; }();
+        return *callbacks;  // NOLINT(bugprone-unchecked-optional-access)
     }
 };
 

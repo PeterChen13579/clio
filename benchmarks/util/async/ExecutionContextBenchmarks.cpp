@@ -1,24 +1,5 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "etl/ETLHelpers.hpp"
 #include "util/Random.hpp"
+#include "util/ThreadSafeQueue.hpp"
 #include "util/async/AnyExecutionContext.hpp"
 #include "util/async/AnyOperation.hpp"
 #include "util/async/context/BasicExecutionContext.hpp"
@@ -39,8 +20,8 @@ using namespace util::async;
 
 class TestThread {
     std::vector<std::thread> threads_;
-    etl::ThreadSafeQueue<std::optional<uint64_t>> q_;
-    etl::ThreadSafeQueue<uint64_t> res_;
+    util::ThreadSafeQueue<std::optional<uint64_t>> q_;
+    util::ThreadSafeQueue<uint64_t> res_;
 
 public:
     TestThread(std::vector<uint64_t> const& data) : q_(data.size()), res_(data.size())
@@ -63,7 +44,7 @@ public:
         std::latch completion{numThreads};
         for (std::size_t i = 0; i < numThreads; ++i) {
             q_.push(std::nullopt);
-            threads_.emplace_back([this, &completion]() { process(completion); });
+            threads_.emplace_back([this, &completion] { process(completion); });
         }
 
         completion.wait();
@@ -86,8 +67,8 @@ private:
 
 template <typename CtxType>
 class TestExecutionContextBatched {
-    etl::ThreadSafeQueue<std::optional<uint64_t>> q_;
-    etl::ThreadSafeQueue<uint64_t> res_;
+    util::ThreadSafeQueue<std::optional<uint64_t>> q_;
+    util::ThreadSafeQueue<uint64_t> res_;
     std::size_t batchSize_;
 
 public:
@@ -101,7 +82,7 @@ public:
     void
     run(std::size_t numThreads)
     {
-        using OpType = typename CtxType::template StoppableOperation<void>;
+        using OpType = CtxType::template StoppableOperation<void>;
 
         CtxType ctx{numThreads};
         std::vector<OpType> operations;
@@ -112,7 +93,7 @@ public:
             operations.push_back(ctx.execute(
                 [this](auto stopRequested) {
                     bool hasMore = true;
-                    auto doOne = [this] {
+                    auto const doOne = [this] {
                         auto v = q_.pop();
                         if (not v.has_value())
                             return false;
@@ -137,8 +118,8 @@ public:
 
 template <typename CtxType>
 class TestAnyExecutionContextBatched {
-    etl::ThreadSafeQueue<std::optional<uint64_t>> q_;
-    etl::ThreadSafeQueue<uint64_t> res_;
+    util::ThreadSafeQueue<std::optional<uint64_t>> q_;
+    util::ThreadSafeQueue<uint64_t> res_;
     std::size_t batchSize_;
 
 public:
@@ -162,7 +143,7 @@ public:
             operations.push_back(anyCtx.execute(
                 [this](auto stopRequested) {
                     bool hasMore = true;
-                    auto doOne = [this] {
+                    auto const doOne = [this] {
                         auto v = q_.pop();
                         if (not v.has_value())
                             return false;
@@ -188,11 +169,11 @@ public:
 static auto
 generateData()
 {
-    constexpr auto kTOTAL = 10'000;
+    constexpr auto kTotal = 10'000;
     std::vector<uint64_t> data;
-    data.reserve(kTOTAL);
+    data.reserve(kTotal);
     util::MTRandomGenerator randomGenerator;
-    for (auto i = 0; i < kTOTAL; ++i)
+    for (auto i = 0; i < kTotal; ++i)
         data.push_back(randomGenerator.uniform(1, 100'000'000));
 
     return data;
@@ -201,8 +182,8 @@ generateData()
 static void
 benchmarkThreads(benchmark::State& state)
 {
-    auto data = generateData();
-    for (auto _ : state) {
+    auto const data = generateData();
+    for (auto const _ : state) {
         TestThread t{data};
         t.run(state.range(0));
     }
@@ -212,8 +193,8 @@ template <typename CtxType>
 static void
 benchmarkExecutionContextBatched(benchmark::State& state)
 {
-    auto data = generateData();
-    for (auto _ : state) {
+    auto const data = generateData();
+    for (auto const _ : state) {
         TestExecutionContextBatched<CtxType> t{data, state.range(1)};
         t.run(state.range(0));
     }
@@ -223,8 +204,8 @@ template <typename CtxType>
 static void
 benchmarkAnyExecutionContextBatched(benchmark::State& state)
 {
-    auto data = generateData();
-    for (auto _ : state) {
+    auto const data = generateData();
+    for (auto const _ : state) {
         TestAnyExecutionContextBatched<CtxType> t{data, state.range(1)};
         t.run(state.range(0));
     }
@@ -236,33 +217,33 @@ BENCHMARK(benchmarkThreads)->Arg(1)->Arg(2)->Arg(4)->Arg(8);
 // Same implementation using each of the available execution contexts
 BENCHMARK(benchmarkExecutionContextBatched<PoolExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });
 BENCHMARK(benchmarkExecutionContextBatched<CoroExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });
 BENCHMARK(benchmarkExecutionContextBatched<SyncExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });
 
 // Same implementations going thru AnyExecutionContext
 BENCHMARK(benchmarkAnyExecutionContextBatched<PoolExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });
 BENCHMARK(benchmarkAnyExecutionContextBatched<CoroExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });
 BENCHMARK(benchmarkAnyExecutionContextBatched<SyncExecutionContext>)
     ->ArgsProduct({
-        {1, 2, 4, 8},             // threads
-        {500, 1000, 5000, 10000}  // batch size
+        {1, 2, 4, 8},              // threads
+        {500, 1000, 5000, 10000},  // batch size
     });

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/MockExecutionContext.hpp"
 #include "util/MockOperation.hpp"
 #include "util/MockStrand.hpp"
@@ -29,6 +10,7 @@
 #include "util/async/Outcome.hpp"
 #include "util/async/context/SyncExecutionContext.hpp"
 #include "util/async/context/impl/Cancellation.hpp"
+#include "util/async/impl/Any.hpp"
 #include "util/async/impl/ErasedOperation.hpp"
 
 #include <gmock/gmock.h>
@@ -81,7 +63,7 @@ static_assert(not SomeStopSourceProvider<Outcome<int>>);
 static_assert(SomeStoppableOutcome<StoppableOutcome<int, impl::BasicStopSource>>);
 static_assert(not SomeStoppableOutcome<Outcome<int>>);
 
-static_assert(SomeHandlerWithoutStopToken<decltype([]() {})>);
+static_assert(SomeHandlerWithoutStopToken<decltype([] {})>);
 static_assert(not SomeHandlerWithoutStopToken<decltype([](int) {})>);
 
 static_assert(SomeHandlerWith<decltype([](int) {}), int>);
@@ -124,8 +106,9 @@ struct AnyExecutionContextTests : Test {
 
 TEST_F(AnyExecutionContextTests, Move)
 {
-    auto mockOp = OperationType<std::any>{};
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any()>>())).WillOnce(ReturnRef(mockOp));
+    auto mockOp = OperationType<impl::Any>{};
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any()>>()))
+        .WillOnce(ReturnRef(mockOp));
     EXPECT_CALL(mockOp, get());
 
     auto mineNow = std::move(ctx);
@@ -134,8 +117,9 @@ TEST_F(AnyExecutionContextTests, Move)
 
 TEST_F(AnyExecutionContextTests, CopyIsRefCounted)
 {
-    auto mockOp = OperationType<std::any>{};
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any()>>())).WillOnce(ReturnRef(mockOp));
+    auto mockOp = OperationType<impl::Any>{};
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any()>>()))
+        .WillOnce(ReturnRef(mockOp));
     EXPECT_CALL(mockOp, get());
 
     auto yoink = ctx;
@@ -144,8 +128,9 @@ TEST_F(AnyExecutionContextTests, CopyIsRefCounted)
 
 TEST_F(AnyExecutionContextTests, ExecuteWithoutTokenAndVoid)
 {
-    auto mockOp = OperationType<std::any>{};
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any()>>())).WillOnce(ReturnRef(mockOp));
+    auto mockOp = OperationType<impl::Any>{};
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any()>>()))
+        .WillOnce(ReturnRef(mockOp));
     EXPECT_CALL(mockOp, get());
 
     auto op = ctx.execute([] { throw 0; });
@@ -156,17 +141,17 @@ TEST_F(AnyExecutionContextTests, ExecuteWithoutTokenAndVoid)
 
 TEST_F(AnyExecutionContextTests, ExecuteWithoutTokenAndVoidThrowsException)
 {
-    auto mockOp = OperationType<std::any>{};
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any()>>()))
-        .WillOnce([](auto&&) -> OperationType<std::any> const& { throw 0; });
+    auto const mockOp = OperationType<impl::Any>{};
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any()>>()))
+        .WillOnce([](auto&&) -> OperationType<impl::Any> const& { throw 0; });
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = ctx.execute([] { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = ctx.execute([] { throw 0; }));
 }
 
 TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndVoid)
 {
-    auto mockOp = StoppableOperationType<std::any>{};
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any(AnyStopToken)>>(), _))
+    auto mockOp = StoppableOperationType<impl::Any>{};
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
         .WillOnce(ReturnRef(mockOp));
     EXPECT_CALL(mockOp, get());
 
@@ -178,17 +163,17 @@ TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndVoid)
 
 TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndVoidThrowsException)
 {
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any(AnyStopToken)>>(), _))
-        .WillOnce([](auto&&, auto) -> StoppableOperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce([](auto&&, auto) -> StoppableOperationType<impl::Any> const& { throw 0; });
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = ctx.execute([](auto) { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = ctx.execute([](auto) { throw 0; }));
 }
 
 TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndReturnValue)
 {
-    auto mockOp = StoppableOperationType<std::any>{};
+    auto mockOp = StoppableOperationType<impl::Any>{};
     EXPECT_CALL(mockOp, get()).WillOnce(Return(std::make_any<int>(42)));
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any(AnyStopToken)>>(), _))
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
         .WillOnce(ReturnRef(mockOp));
 
     auto op = ctx.execute([](auto) -> int { throw 0; });
@@ -199,18 +184,21 @@ TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndReturnValue)
 
 TEST_F(AnyExecutionContextTests, ExecuteWithStopTokenAndReturnValueThrowsException)
 {
-    EXPECT_CALL(mockExecutionContext, execute(A<std::function<std::any(AnyStopToken)>>(), _))
-        .WillOnce([](auto&&, auto) -> StoppableOperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockExecutionContext, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce([](auto&&, auto) -> StoppableOperationType<impl::Any> const& { throw 0; });
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = ctx.execute([](auto) -> int { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = ctx.execute([](auto) -> int {
+        throw 0;
+    }));
 }
 
 TEST_F(AnyExecutionContextTests, TimerCancellation)
 {
-    auto mockScheduledOp = ScheduledOperationType<std::any>{};
+    auto mockScheduledOp = ScheduledOperationType<impl::Any>{};
     EXPECT_CALL(mockScheduledOp, cancel());
     EXPECT_CALL(
-        mockExecutionContext, scheduleAfter(std::chrono::milliseconds{12}, A<std::function<std::any(AnyStopToken)>>())
+        mockExecutionContext,
+        scheduleAfter(std::chrono::milliseconds{12}, A<std::function<impl::Any(AnyStopToken)>>())
     )
         .WillOnce(ReturnRef(mockScheduledOp));
 
@@ -222,12 +210,13 @@ TEST_F(AnyExecutionContextTests, TimerCancellation)
 
 TEST_F(AnyExecutionContextTests, TimerExecuted)
 {
-    auto mockScheduledOp = ScheduledOperationType<std::any>{};
+    auto mockScheduledOp = ScheduledOperationType<impl::Any>{};
     EXPECT_CALL(mockScheduledOp, get()).WillOnce(Return(std::make_any<int>(42)));
     EXPECT_CALL(
-        mockExecutionContext, scheduleAfter(std::chrono::milliseconds{12}, A<std::function<std::any(AnyStopToken)>>())
+        mockExecutionContext,
+        scheduleAfter(std::chrono::milliseconds{12}, A<std::function<impl::Any(AnyStopToken)>>())
     )
-        .WillOnce([&mockScheduledOp](auto, auto&&) -> ScheduledOperationType<std::any> const& {
+        .WillOnce([&mockScheduledOp](auto, auto&&) -> ScheduledOperationType<impl::Any> const& {
             return mockScheduledOp;
         });
 
@@ -239,11 +228,13 @@ TEST_F(AnyExecutionContextTests, TimerExecuted)
 
 TEST_F(AnyExecutionContextTests, TimerWithBoolHandlerCancellation)
 {
-    auto mockScheduledOp = ScheduledOperationType<std::any>{};
+    auto mockScheduledOp = ScheduledOperationType<impl::Any>{};
     EXPECT_CALL(mockScheduledOp, cancel());
     EXPECT_CALL(
         mockExecutionContext,
-        scheduleAfter(std::chrono::milliseconds{12}, A<std::function<std::any(AnyStopToken, bool)>>())
+        scheduleAfter(
+            std::chrono::milliseconds{12}, A<std::function<impl::Any(AnyStopToken, bool)>>()
+        )
     )
         .WillOnce(ReturnRef(mockScheduledOp));
 
@@ -255,17 +246,20 @@ TEST_F(AnyExecutionContextTests, TimerWithBoolHandlerCancellation)
 
 TEST_F(AnyExecutionContextTests, TimerWithBoolHandlerExecuted)
 {
-    auto mockScheduledOp = ScheduledOperationType<std::any>{};
+    auto mockScheduledOp = ScheduledOperationType<impl::Any>{};
     EXPECT_CALL(mockScheduledOp, get()).WillOnce(Return(std::make_any<int>(42)));
     EXPECT_CALL(
         mockExecutionContext,
-        scheduleAfter(std::chrono::milliseconds{12}, A<std::function<std::any(AnyStopToken, bool)>>())
+        scheduleAfter(
+            std::chrono::milliseconds{12}, A<std::function<impl::Any(AnyStopToken, bool)>>()
+        )
     )
-        .WillOnce([&mockScheduledOp](auto, auto&&) -> ScheduledOperationType<std::any> const& {
+        .WillOnce([&mockScheduledOp](auto, auto&&) -> ScheduledOperationType<impl::Any> const& {
             return mockScheduledOp;
         });
 
-    auto timer = ctx.scheduleAfter(std::chrono::milliseconds{12}, [](auto, bool) -> int { throw 0; });
+    auto timer =
+        ctx.scheduleAfter(std::chrono::milliseconds{12}, [](auto, bool) -> int { throw 0; });
 
     static_assert(std::is_same_v<decltype(timer), AnyOperation<int>>);
     EXPECT_EQ(timer.get().value(), 42);
@@ -273,10 +267,15 @@ TEST_F(AnyExecutionContextTests, TimerWithBoolHandlerExecuted)
 
 TEST_F(AnyExecutionContextTests, RepeatingOperation)
 {
-    auto mockRepeatingOp = RepeatingOperationType<std::any>{};
+    auto mockRepeatingOp = RepeatingOperationType<impl::Any>{};
     EXPECT_CALL(mockRepeatingOp, wait());
-    EXPECT_CALL(mockExecutionContext, executeRepeatedly(std::chrono::milliseconds{1}, A<std::function<std::any()>>()))
-        .WillOnce([&mockRepeatingOp] -> RepeatingOperationType<std::any> const& { return mockRepeatingOp; });
+    EXPECT_CALL(
+        mockExecutionContext,
+        executeRepeatedly(std::chrono::milliseconds{1}, A<std::function<impl::Any()>>())
+    )
+        .WillOnce([&mockRepeatingOp] -> RepeatingOperationType<impl::Any> const& {
+            return mockRepeatingOp;
+        });
 
     auto res = ctx.executeRepeatedly(std::chrono::milliseconds{1}, [] -> void { throw 0; });
     static_assert(std::is_same_v<decltype(res), AnyOperation<void>>);
@@ -285,11 +284,11 @@ TEST_F(AnyExecutionContextTests, RepeatingOperation)
 
 TEST_F(AnyExecutionContextTests, StrandExecuteWithVoid)
 {
-    auto mockOp = OperationType<std::any>{};
+    auto mockOp = OperationType<impl::Any>{};
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockOp, get());
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any()>>())).WillOnce(ReturnRef(mockOp));
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any()>>())).WillOnce(ReturnRef(mockOp));
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
@@ -304,27 +303,27 @@ TEST_F(AnyExecutionContextTests, StrandExecuteWithVoidThrowsException)
 {
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any()>>()))
-        .WillOnce([](auto&&) -> OperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any()>>()))
+        .WillOnce([](auto&&) -> OperationType<impl::Any> const& { throw 0; });
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = strand.execute([] {}));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = strand.execute([] {}));
 }
 
 TEST_F(AnyExecutionContextTests, StrandExecuteWithReturnValue)
 {
-    auto mockOp = OperationType<std::any>{};
+    auto mockOp = OperationType<impl::Any>{};
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockOp, get()).WillOnce(Return(std::make_any<int>(42)));
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any()>>())).WillOnce(ReturnRef(mockOp));
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any()>>())).WillOnce(ReturnRef(mockOp));
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
 
-    auto op = strand.execute([]() -> int { throw 0; });
+    auto op = strand.execute([] -> int { throw 0; });
     static_assert(std::is_same_v<decltype(op), AnyOperation<int>>);
 
     EXPECT_EQ(op.get().value(), 42);
@@ -334,22 +333,23 @@ TEST_F(AnyExecutionContextTests, StrandExecuteWithReturnValueThrowsException)
 {
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any()>>()))
-        .WillOnce([](auto&&) -> OperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any()>>()))
+        .WillOnce([](auto&&) -> OperationType<impl::Any> const& { throw 0; });
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = strand.execute([]() -> int { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = strand.execute([]() -> int { throw 0; }));
 }
 
 TEST_F(AnyExecutionContextTests, StrandExecuteWithStopTokenAndVoid)
 {
-    auto mockOp = StoppableOperationType<std::any>{};
+    auto mockOp = StoppableOperationType<impl::Any>{};
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockOp, get());
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any(AnyStopToken)>>(), _)).WillOnce(ReturnRef(mockOp));
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce(ReturnRef(mockOp));
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
@@ -364,22 +364,23 @@ TEST_F(AnyExecutionContextTests, StrandExecuteWithStopTokenAndVoidThrowsExceptio
 {
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any(AnyStopToken)>>(), _))
-        .WillOnce([](auto&&, auto) -> StoppableOperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce([](auto&&, auto) -> StoppableOperationType<impl::Any> const& { throw 0; });
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = strand.execute([](auto) { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = strand.execute([](auto) { throw 0; }));
 }
 
 TEST_F(AnyExecutionContextTests, StrandExecuteWithStopTokenAndReturnValue)
 {
-    auto mockOp = StoppableOperationType<std::any>{};
+    auto mockOp = StoppableOperationType<impl::Any>{};
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockOp, get()).WillOnce(Return(std::make_any<int>(42)));
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any(AnyStopToken)>>(), _)).WillOnce(ReturnRef(mockOp));
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce(ReturnRef(mockOp));
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
@@ -394,11 +395,13 @@ TEST_F(AnyExecutionContextTests, StrandExecuteWithStopTokenAndReturnValueThrowsE
 {
     auto mockStrand = StrandType{};
     EXPECT_CALL(mockExecutionContext, makeStrand()).WillOnce(ReturnRef(mockStrand));
-    EXPECT_CALL(mockStrand, execute(A<std::function<std::any(AnyStopToken)>>(), _))
-        .WillOnce([](auto&&, auto) -> StoppableOperationType<std::any> const& { throw 0; });
+    EXPECT_CALL(mockStrand, execute(A<std::function<impl::Any(AnyStopToken)>>(), _))
+        .WillOnce([](auto&&, auto) -> StoppableOperationType<impl::Any> const& { throw 0; });
 
     auto strand = ctx.makeStrand();
     static_assert(std::is_same_v<decltype(strand), AnyStrand>);
 
-    EXPECT_ANY_THROW([[maybe_unused]] auto unused = strand.execute([](auto) -> int { throw 0; }));
+    EXPECT_ANY_THROW([[maybe_unused]] auto const unused = strand.execute([](auto) -> int {
+        throw 0;
+    }));
 }

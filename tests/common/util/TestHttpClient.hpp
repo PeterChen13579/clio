@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include <boost/asio/io_context.hpp>
@@ -35,12 +16,14 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 struct WebHeader {
     WebHeader(boost::beast::http::field name, std::string value);
+    WebHeader(std::string_view name, std::string value);
 
-    boost::beast::http::field name;
+    std::variant<boost::beast::http::field, std::string> name;
     std::string value;
 };
 
@@ -76,7 +59,7 @@ class HttpAsyncClient {
 public:
     HttpAsyncClient(boost::asio::io_context& ioContext);
 
-    std::optional<boost::system::error_code>
+    std::expected<void, boost::system::error_code>
     connect(
         std::string_view host,
         std::string_view port,
@@ -84,18 +67,21 @@ public:
         std::chrono::steady_clock::duration timeout
     );
 
-    std::optional<boost::system::error_code>
+    std::expected<void, boost::system::error_code>
     send(
         boost::beast::http::request<boost::beast::http::string_body> request,
         boost::asio::yield_context yield,
         std::chrono::steady_clock::duration timeout
     );
 
-    std::expected<boost::beast::http::response<boost::beast::http::string_body>, boost::system::error_code>
+    std::expected<
+        boost::beast::http::response<boost::beast::http::string_body>,
+        boost::system::error_code>
     receive(boost::asio::yield_context yield, std::chrono::steady_clock::duration timeout);
 
     void
     gracefulShutdown();
+
     void
     disconnect();
 };

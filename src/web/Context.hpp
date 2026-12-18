@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/Types.hpp"
@@ -35,17 +16,18 @@
 namespace web {
 
 /**
- * @brief Context that is used by the Webserver to pass around information about an incoming request.
+ * @brief Context that is used by the Webserver to pass around information about an incoming
+ * request.
  */
 struct Context : util::Taggable {
-    boost::asio::yield_context yield;
-    std::string method;
-    std::uint32_t apiVersion;
-    boost::json::object params;
-    SubscriptionContextPtr session;
-    data::LedgerRange range;
-    std::string clientIp;
-    bool isAdmin;
+    boost::asio::yield_context yield;  ///< The coroutine context the request is handled in
+    std::string method;                ///< The method/command requested
+    std::uint32_t apiVersion;          ///< The api_version parsed from the request
+    boost::json::object params;        ///< Request's parameters/data as a JSON object
+    SubscriptionContextPtr session;    ///< The subscription context of the connection
+    data::LedgerRange range;           ///< The ledger range available at the time of the request
+    std::string clientIp;              ///< IP of the peer
+    bool isAdmin;                      ///< Whether the peer has admin privileges
 
     /**
      * @brief Create a new Context instance.

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/requests/RequestBuilder.hpp"
 
 #include "util/log/Logger.hpp"
@@ -31,11 +12,9 @@
 #include <boost/beast/core/error.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http/field.hpp>
-#include <boost/beast/http/message.hpp>
 #include <boost/beast/http/status.hpp>
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/verb.hpp>
-#include <boost/beast/ssl/ssl_stream.hpp>
 #include <openssl/err.h>
 #include <openssl/tls1.h>
 
@@ -52,9 +31,10 @@ namespace util::requests {
 namespace beast = boost::beast;
 namespace http = beast::http;
 namespace asio = boost::asio;
-using tcp = asio::ip::tcp;
+using asio::ip::tcp;
 
-RequestBuilder::RequestBuilder(std::string host, std::string port) : host_(std::move(host)), port_(std::move(port))
+RequestBuilder::RequestBuilder(std::string host, std::string port)
+    : host_(std::move(host)), port_(std::move(port))
 {
     request_.set(http::field::host, host_);
     request_.target("/");
@@ -137,18 +117,16 @@ std::expected<std::string, RequestError>
 RequestBuilder::doSslRequest(asio::yield_context yield, beast::http::verb method)
 {
     auto streamData = impl::SslTcpStreamData::create(yield);
-    if (not streamData.has_value())
-        return std::unexpected{std::move(streamData).error()};
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wold-style-cast"
-    if (!SSL_set_tlsext_host_name(streamData->stream.native_handle(), host_.c_str())) {
+    if (!SSL_set_tlsext_host_name(streamData.stream.native_handle(), host_.c_str())) {
 #pragma GCC diagnostic pop
         beast::error_code errorCode;
         errorCode.assign(static_cast<int>(::ERR_get_error()), asio::error::get_ssl_category());
         return std::unexpected{RequestError{"SSL setup failed", errorCode}};
     }
-    return doRequestImpl(std::move(streamData).value(), yield, method);
+    return doRequestImpl(std::move(streamData), yield, method);
 }
 
 std::expected<std::string, RequestError>
@@ -165,7 +143,8 @@ RequestBuilder::doRequest(asio::yield_context yield, beast::http::verb method)
     if (result.has_value())
         return result;
 
-    LOG(log_.debug()) << "SSL request failed: " << result.error().message() << ". Falling back to plain request.";
+    LOG(log_.debug()) << "SSL request failed: " << result.error().message()
+                      << ". Falling back to plain request.";
     return doPlainRequest(yield, method);
 }
 
@@ -180,9 +159,13 @@ RequestBuilder::doRequest(asio::yield_context yield, beast::http::verb method)
  */
 template <typename StreamDataType>
 std::expected<std::string, RequestError>
-RequestBuilder::doRequestImpl(StreamDataType&& streamData, asio::yield_context yield, http::verb const method)
+RequestBuilder::doRequestImpl(
+    StreamDataType&& streamData,
+    asio::yield_context yield,
+    http::verb const method
+)
 {
-    auto executor = asio::get_associated_executor(yield);
+    auto const executor = asio::get_associated_executor(yield);
 
     beast::error_code errorCode;
     tcp::resolver resolver(executor);
@@ -199,7 +182,7 @@ RequestBuilder::doRequestImpl(StreamDataType&& streamData, asio::yield_context y
 
     request_.method(method);
 
-    if constexpr (StreamDataType::kSSL_ENABLED) {
+    if constexpr (StreamDataType::kSslEnabled) {
         beast::get_lowest_layer(stream).expires_after(timeout_);
         stream.async_handshake(asio::ssl::stream_base::client, yield[errorCode]);
         if (errorCode)

@@ -1,23 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
-#include "util/LoggerFixtures.hpp"
 #include "util/MockAssert.hpp"
 #include "util/NameGenerator.hpp"
 #include "util/OverloadSet.hpp"
@@ -34,11 +14,12 @@
 #include <string>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 using namespace util::config;
 
 namespace {
-constexpr auto kEPS = 1e-9;
+constexpr auto kEps = 1e-9;
 }  // namespace
 
 struct ConfigFileJsonParseTestBundle {
@@ -51,7 +32,8 @@ struct ConfigFileJsonParseTestBundle {
     ValidationMap validationMap;
 };
 
-struct ConfigFileJsonParseTest : NoLoggerFixture, testing::WithParamInterface<ConfigFileJsonParseTestBundle> {};
+struct ConfigFileJsonParseTest : public virtual ::testing::Test,
+                                 testing::WithParamInterface<ConfigFileJsonParseTestBundle> {};
 
 TEST_P(ConfigFileJsonParseTest, parseValues)
 {
@@ -74,7 +56,7 @@ TEST_P(ConfigFileJsonParseTest, parseValues)
                 },
                 [&flatJson, &key](double const v) {
                     EXPECT_TRUE(flatJson.at(key).is_double()) << key << ": " << v;
-                    EXPECT_NEAR(flatJson.at(key).as_double(), v, kEPS) << key << ": " << v;
+                    EXPECT_NEAR(flatJson.at(key).as_double(), v, kEps) << key << ": " << v;
                 },
                 [&flatJson, &key](bool const v) {
                     EXPECT_TRUE(flatJson.at(key).is_bool()) << key << ": " << v;
@@ -110,7 +92,8 @@ INSTANTIATE_TEST_CASE_P(
                 "bool": true,
                 "string": "some string"
             })JSON",
-            .validationMap = {{"int", 42}, {"double", 123.456}, {"bool", true}, {"string", "some string"}}
+            .validationMap =
+                {{"int", 42}, {"double", 123.456}, {"bool", true}, {"string", "some string"}}
         },
         ConfigFileJsonParseTestBundle{
             .testName = "nested",
@@ -191,7 +174,11 @@ INSTANTIATE_TEST_CASE_P(
                     {"nested.array.[]", boost::json::array{1, 2, 3}},
                 }
         },
-        ConfigFileJsonParseTestBundle{.testName = "empty", .configStr = R"JSON({})JSON", .validationMap = {}},
+        ConfigFileJsonParseTestBundle{
+            .testName = "empty",
+            .configStr = R"JSON({})JSON",
+            .validationMap = {}
+        },
         ConfigFileJsonParseTestBundle{
             .testName = "empty_nested",
             .configStr = R"JSON({
@@ -264,7 +251,8 @@ INSTANTIATE_TEST_CASE_P(
             })JSON",
             .validationMap =
                 {{"array.[].int", boost::json::array{42, 2, 4}},
-                 {"array.[].bool", boost::json::array{true, boost::json::value{}, boost::json::value{}}}}
+                 {"array.[].bool",
+                  boost::json::array{true, boost::json::value{}, boost::json::value{}}}}
         },
         ConfigFileJsonParseTestBundle{
             .testName = "full_object_is_in_the_middle_of_array",
@@ -277,7 +265,8 @@ INSTANTIATE_TEST_CASE_P(
             })JSON",
             .validationMap =
                 {{"array.[].int", boost::json::array{42, 2, 4}},
-                 {"array.[].bool", boost::json::array{boost::json::value{}, true, boost::json::value{}}}}
+                 {"array.[].bool",
+                  boost::json::array{boost::json::value{}, true, boost::json::value{}}}}
         },
         ConfigFileJsonParseTestBundle{
             .testName = "no_full_object",
@@ -290,7 +279,8 @@ INSTANTIATE_TEST_CASE_P(
             })JSON",
             .validationMap =
                 {{"array.[].int", boost::json::array{42, 2, boost::json::value{}}},
-                 {"array.[].bool", boost::json::array{boost::json::value{}, boost::json::value{}, true}}}
+                 {"array.[].bool",
+                  boost::json::array{boost::json::value{}, boost::json::value{}, true}}}
         },
         ConfigFileJsonParseTestBundle{
             .testName = "array_with_nexted_objects",
@@ -302,13 +292,14 @@ INSTANTIATE_TEST_CASE_P(
             })JSON",
             .validationMap =
                 {{"array.[].object.int", boost::json::array{42, boost::json::value{}}},
-                 {"array.[].object.string", boost::json::array{boost::json::value{}, "some string"}}}
+                 {"array.[].object.string",
+                  boost::json::array{boost::json::value{}, "some string"}}}
         }
     ),
-    tests::util::kNAME_GENERATOR
+    tests::util::kNameGenerator
 );
 
-struct ConfigFileJsonTest : NoLoggerFixture {};
+struct ConfigFileJsonTest : public virtual ::testing::Test {};
 
 TEST_F(ConfigFileJsonTest, getValue)
 {
@@ -334,7 +325,7 @@ TEST_F(ConfigFileJsonTest, getValue)
 
     auto const doubleValue = jsonFileObj.getValue("double");
     ASSERT_TRUE(std::holds_alternative<double>(doubleValue));
-    EXPECT_NEAR(std::get<double>(doubleValue), 123.456, kEPS);
+    EXPECT_NEAR(std::get<double>(doubleValue), 123.456, kEps);
 
     EXPECT_FALSE(jsonFileObj.containsKey("object.int"));
 }
@@ -344,7 +335,7 @@ struct ConfigFileJsonAssertTest : common::util::WithMockAssert, ConfigFileJsonTe
 TEST_F(ConfigFileJsonAssertTest, getValueInvalidKey)
 {
     auto const jsonFileObj = ConfigFileJson{boost::json::parse("{}").as_object()};
-    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto a = jsonFileObj.getValue("some_key"));
+    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto const a = jsonFileObj.getValue("some_key"));
 }
 
 TEST_F(ConfigFileJsonAssertTest, getValueOfArray)
@@ -353,7 +344,7 @@ TEST_F(ConfigFileJsonAssertTest, getValueOfArray)
         "array": [1, 2, 3]
     })JSON";
     auto const jsonFileObj = ConfigFileJson{boost::json::parse(jsonStr).as_object()};
-    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto a = jsonFileObj.getValue("array"));
+    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto const a = jsonFileObj.getValue("array"));
 }
 
 TEST_F(ConfigFileJsonAssertTest, nullIsNotSupported)
@@ -362,7 +353,7 @@ TEST_F(ConfigFileJsonAssertTest, nullIsNotSupported)
         "null": null
     })JSON";
     auto const jsonFileObj = ConfigFileJson{boost::json::parse(jsonStr).as_object()};
-    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto a = jsonFileObj.getValue("null"));
+    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto const a = jsonFileObj.getValue("null"));
 }
 
 TEST_F(ConfigFileJsonTest, getArray)
@@ -376,26 +367,28 @@ TEST_F(ConfigFileJsonTest, getArray)
     auto const array = jsonFileObj.getArray("array.[]");
     ASSERT_EQ(array.size(), 4);
 
-    auto const value0 = array.at(0).value();
+    auto const value0 = (*array.at(0));  // NOLINT(bugprone-unchecked-optional-access)
     ASSERT_TRUE(std::holds_alternative<int64_t>(value0));
     EXPECT_EQ(std::get<int64_t>(value0), 1);
 
-    auto const value1 = array.at(1).value();
+    auto const value1 = (*array.at(1));  // NOLINT(bugprone-unchecked-optional-access)
     ASSERT_TRUE(std::holds_alternative<std::string>(value1));
     EXPECT_EQ(std::get<std::string>(value1), "2");
 
-    auto const value2 = array.at(2).value();
+    auto const value2 = (*array.at(2));  // NOLINT(bugprone-unchecked-optional-access)
     ASSERT_TRUE(std::holds_alternative<double>(value2));
-    EXPECT_NEAR(std::get<double>(value2), 3.14, kEPS);
+    EXPECT_NEAR(std::get<double>(value2), 3.14, kEps);
 
-    auto const value3 = array.at(3).value();
+    auto const value3 = (*array.at(3));  // NOLINT(bugprone-unchecked-optional-access)
     ASSERT_TRUE(std::holds_alternative<bool>(value3));
     EXPECT_EQ(std::get<bool>(value3), true);
 
     auto const arrayFromObject = jsonFileObj.getArray("object.array.[]");
     ASSERT_EQ(arrayFromObject.size(), 2);
-    EXPECT_EQ(std::get<int64_t>(arrayFromObject.at(0).value()), 3);
-    EXPECT_EQ(std::get<int64_t>(arrayFromObject.at(1).value()), 4);
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    EXPECT_EQ(std::get<int64_t>((*arrayFromObject.at(0))), 3);
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    EXPECT_EQ(std::get<int64_t>((*arrayFromObject.at(1))), 4);
 }
 
 TEST_F(ConfigFileJsonTest, getArrayObjectInArray)
@@ -410,15 +403,19 @@ TEST_F(ConfigFileJsonTest, getArrayObjectInArray)
 
     auto const ints = jsonFileObj.getArray("array.[].int");
     ASSERT_EQ(ints.size(), 2);
-    ASSERT_TRUE(std::holds_alternative<int64_t>(ints.at(0).value()));
-    EXPECT_EQ(std::get<int64_t>(ints.at(0).value()), 42);
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    ASSERT_TRUE(std::holds_alternative<int64_t>((*ints.at(0))));
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    EXPECT_EQ(std::get<int64_t>((*ints.at(0))), 42);
     EXPECT_FALSE(ints.at(1).has_value());
 
     auto const strings = jsonFileObj.getArray("array.[].string");
     ASSERT_EQ(strings.size(), 2);
     EXPECT_FALSE(strings.at(0).has_value());
-    ASSERT_TRUE(std::holds_alternative<std::string>(strings.at(1).value()));
-    EXPECT_EQ(std::get<std::string>(strings.at(1).value()), "some string");
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    ASSERT_TRUE(std::holds_alternative<std::string>((*strings.at(1))));
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+    EXPECT_EQ(std::get<std::string>((*strings.at(1))), "some string");
 }
 
 TEST_F(ConfigFileJsonTest, getArrayOptionalInArray)
@@ -433,22 +430,24 @@ TEST_F(ConfigFileJsonTest, getArrayOptionalInArray)
 
     auto const ints = jsonFileObj.getArray("array.[].int");
     ASSERT_EQ(ints.size(), 2);
-    ASSERT_TRUE(std::holds_alternative<int64_t>(ints.at(0).value()));
-    EXPECT_EQ(std::get<int64_t>(ints.at(0).value()), 42);
-    ASSERT_TRUE(std::holds_alternative<int64_t>(ints.at(1).value()));
-    EXPECT_EQ(std::get<int64_t>(ints.at(1).value()), 24);
+    // NOLINTBEGIN(bugprone-unchecked-optional-access)
+    ASSERT_TRUE(std::holds_alternative<int64_t>((*ints.at(0))));
+    EXPECT_EQ(std::get<int64_t>((*ints.at(0))), 42);
+    ASSERT_TRUE(std::holds_alternative<int64_t>((*ints.at(1))));
+    EXPECT_EQ(std::get<int64_t>((*ints.at(1))), 24);
 
     auto const bools = jsonFileObj.getArray("array.[].bool");
     ASSERT_EQ(bools.size(), 2);
     EXPECT_FALSE(bools.at(0).has_value());
-    ASSERT_TRUE(std::holds_alternative<bool>(bools.at(1).value()));
-    EXPECT_EQ(std::get<bool>(bools.at(1).value()), true);
+    ASSERT_TRUE(std::holds_alternative<bool>((*bools.at(1))));
+    EXPECT_EQ(std::get<bool>((*bools.at(1))), true);
+    // NOLINTEND(bugprone-unchecked-optional-access)
 }
 
 TEST_F(ConfigFileJsonAssertTest, getArrayInvalidKey)
 {
     auto const jsonFileObj = ConfigFileJson{boost::json::parse("{}").as_object()};
-    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto a = jsonFileObj.getArray("some_key"));
+    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto const a = jsonFileObj.getArray("some_key"));
 }
 
 TEST_F(ConfigFileJsonAssertTest, getArrayNotArray)
@@ -457,7 +456,7 @@ TEST_F(ConfigFileJsonAssertTest, getArrayNotArray)
         "int": 42
     })JSON";
     auto const jsonFileObj = ConfigFileJson{boost::json::parse(jsonStr).as_object()};
-    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto a = jsonFileObj.getArray("int"));
+    EXPECT_CLIO_ASSERT_FAIL([[maybe_unused]] auto const a = jsonFileObj.getArray("int"));
 }
 
 TEST_F(ConfigFileJsonTest, containsKey)
@@ -486,6 +485,31 @@ TEST_F(ConfigFileJsonTest, containsKey)
     EXPECT_TRUE(jsonFileObj.containsKey("array_of_objects.[].string"));
     EXPECT_FALSE(jsonFileObj.containsKey("array_of_objects.[]"));
     EXPECT_FALSE(jsonFileObj.containsKey("array_of_objects.[].object"));
+}
+
+TEST_F(ConfigFileJsonTest, getAllKeys)
+{
+    auto const jsonStr = R"JSON({
+        "int": 42,
+        "object": { "string": "some string", "array": [1, 2, 3] },
+        "array2": [1, 2, 3],
+        "array_of_objects": [ {"int": 42}, {"string": "some string"} ]
+    })JSON";
+    auto const jsonFileObj = ConfigFileJson{boost::json::parse(jsonStr).as_object()};
+
+    auto allKeys = jsonFileObj.getAllKeys();
+    std::ranges::sort(allKeys);
+    EXPECT_EQ(allKeys.size(), 6);
+
+    std::vector<std::string> const expectedKeys{{
+        "array2.[]",
+        "array_of_objects.[].int",
+        "array_of_objects.[].string",
+        "int",
+        "object.array.[]",
+        "object.string",
+    }};
+    EXPECT_EQ(allKeys, expectedKeys);
 }
 
 struct ConfigFileJsonMakeTest : ConfigFileJsonTest {};

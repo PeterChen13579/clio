@@ -1,28 +1,11 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "etl/impl/SubscriptionSource.hpp"
 
 #include "etl/NetworkValidatedLedgersInterface.hpp"
 #include "feed/SubscriptionManagerInterface.hpp"
 #include "rpc/JS.hpp"
+#include "util/JsonUtils.hpp"
 #include "util/Retry.hpp"
+#include "util/Spawn.hpp"
 #include "util/log/Logger.hpp"
 #include "util/prometheus/Label.hpp"
 #include "util/prometheus/Prometheus.hpp"
@@ -40,7 +23,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <boost/json/value_to.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <xrpl/protocol/jss.h>
 
 #include <algorithm>
@@ -75,15 +58,19 @@ SubscriptionSource::SubscriptionSource(
     , subscriptions_(std::move(subscriptions))
     , strand_(boost::asio::make_strand(ioContext))
     , wsTimeout_(wsTimeout)
-    , retry_(util::makeRetryExponentialBackoff(retryDelay, kRETRY_MAX_DELAY, strand_))
+    , retry_(
+          util::makeRetryExponentialBackoff({.initial = retryDelay, .max = kMaxRetryDelay}, strand_)
+      )
     , onConnect_(std::move(onConnect))
     , onDisconnect_(std::move(onDisconnect))
     , onLedgerClosed_(std::move(onLedgerClosed))
-    , lastMessageTimeSecondsSinceEpoch_(PrometheusService::gaugeInt(
-          "subscription_source_last_message_time",
-          util::prometheus::Labels({{"source", fmt::format("{}:{}", ip, wsPort)}}),
-          "Seconds since epoch of the last message received from rippled subscription streams"
-      ))
+    , lastMessageTimeSecondsSinceEpoch_(
+          PrometheusService::gaugeInt(
+              "subscription_source_last_message_time",
+              util::prometheus::Labels({{"source", fmt::format("{}:{}", ip, wsPort)}}),
+              "Seconds since epoch of the last message received from xrpld subscription streams"
+          )
+      )
 {
     wsConnectionBuilder_.addHeader({boost::beast::http::field::user_agent, "clio-client"})
         .addHeader({"X-User", "clio-client"})
@@ -155,44 +142,52 @@ SubscriptionSource::stop(boost::asio::yield_context yield)
 void
 SubscriptionSource::subscribe()
 {
-    boost::asio::spawn(strand_, [this, _ = boost::asio::make_work_guard(strand_)](boost::asio::yield_context yield) {
-        if (auto connection = wsConnectionBuilder_.connect(yield); connection) {
-            wsConnection_ = std::move(connection).value();
-        } else {
-            handleError(connection.error(), yield);
-            return;
-        }
-
-        auto const& subscribeCommand = getSubscribeCommandJson();
-
-        if (auto const writeErrorOpt = wsConnection_->write(subscribeCommand, yield, wsTimeout_); writeErrorOpt) {
-            handleError(writeErrorOpt.value(), yield);
-            return;
-        }
-
-        isConnected_ = true;
-        LOG(log_.info()) << "Connected";
-        onConnect_();
-
-        retry_.reset();
-
-        while (!stop_) {
-            auto const message = wsConnection_->read(yield, wsTimeout_);
-            if (not message) {
-                handleError(message.error(), yield);
+    util::spawn(
+        strand_,
+        [this, _ = boost::asio::make_work_guard(strand_)](boost::asio::yield_context yield) {
+            if (auto connection = wsConnectionBuilder_.connect(yield); connection) {
+                wsConnection_ = std::move(connection).value();
+            } else {
+                handleError(connection.error(), yield);
                 return;
             }
 
-            if (auto const handleErrorOpt = handleMessage(message.value()); handleErrorOpt) {
-                handleError(handleErrorOpt.value(), yield);
+            auto const& subscribeCommand = getSubscribeCommandJson();
+
+            if (auto const writeErrorOpt =
+                    wsConnection_->write(subscribeCommand, yield, wsTimeout_);
+                writeErrorOpt) {
+                handleError(*writeErrorOpt, yield);
                 return;
             }
+
+            isConnected_ = true;
+            LOG(log_.info()) << "Connected";
+            onConnect_();
+
+            retry_.reset();
+
+            while (!stop_) {
+                auto const message = wsConnection_->read(yield, wsTimeout_);
+                if (not message) {
+                    handleError(message.error(), yield);
+                    return;
+                }
+
+                if (auto const handleErrorOpt = handleMessage(*message); handleErrorOpt) {
+                    handleError(*handleErrorOpt, yield);
+                    return;
+                }
+            }
+            // Close the connection
+            handleError(
+                util::requests::RequestError{
+                    "Subscription source stopped", boost::asio::error::operation_aborted
+                },
+                yield
+            );
         }
-        // Close the connection
-        handleError(
-            util::requests::RequestError{"Subscription source stopped", boost::asio::error::operation_aborted}, yield
-        );
-    });
+    );
 }
 
 std::optional<util::requests::RequestError>
@@ -205,29 +200,33 @@ SubscriptionSource::handleMessage(std::string const& message)
         auto const object = raw.as_object();
         uint32_t ledgerIndex = 0;
 
-        static constexpr auto kJS_LEDGER_CLOSED = "ledgerClosed";
-        static constexpr auto kJS_VALIDATION_RECEIVED = "validationReceived";
-        static constexpr auto kJS_MANIFEST_RECEIVED = "manifestReceived";
+        static constexpr auto kJsLedgerClosed = "ledgerClosed";
+        static constexpr auto kJsValidationReceived = "validationReceived";
+        static constexpr auto kJsManifestReceived = "manifestReceived";
 
         if (object.contains(JS(result))) {
             auto const& result = object.at(JS(result)).as_object();
             if (result.contains(JS(ledger_index)))
-                ledgerIndex = result.at(JS(ledger_index)).as_int64();
+                ledgerIndex = util::integralValueAs<uint32_t>(result.at(JS(ledger_index)));
 
             if (result.contains(JS(validated_ledgers))) {
-                auto validatedLedgers = boost::json::value_to<std::string>(result.at(JS(validated_ledgers)));
+                auto validatedLedgers =
+                    boost::json::value_to<std::string>(result.at(JS(validated_ledgers)));
                 setValidatedRange(std::move(validatedLedgers));
             }
-            LOG(log_.debug()) << "Received a message on ledger subscription stream. Message: " << object;
+            LOG(log_.debug()) << "Received a message on ledger subscription stream. Message: "
+                              << object;
 
-        } else if (object.contains(JS(type)) && object.at(JS(type)) == kJS_LEDGER_CLOSED) {
-            LOG(log_.debug()) << "Received a message of type 'ledgerClosed' on ledger subscription stream. Message: "
+        } else if (object.contains(JS(type)) && object.at(JS(type)) == kJsLedgerClosed) {
+            LOG(log_.debug()) << "Received a message of type 'ledgerClosed' on ledger subscription "
+                                 "stream. Message: "
                               << object;
             if (object.contains(JS(ledger_index))) {
-                ledgerIndex = object.at(JS(ledger_index)).as_int64();
+                ledgerIndex = util::integralValueAs<uint32_t>(object.at(JS(ledger_index)));
             }
             if (object.contains(JS(validated_ledgers))) {
-                auto validatedLedgers = boost::json::value_to<std::string>(object.at(JS(validated_ledgers)));
+                auto validatedLedgers =
+                    boost::json::value_to<std::string>(object.at(JS(validated_ledgers)));
                 setValidatedRange(std::move(validatedLedgers));
             }
             if (isForwarding_)
@@ -235,17 +234,20 @@ SubscriptionSource::handleMessage(std::string const& message)
 
         } else {
             if (isForwarding_) {
-                // Clio as rippled's proposed_transactions subscriber, will receive two jsons for each transaction
-                // 1 - Proposed transaction
-                // 2 - Validated transaction
+                // Clio as xrpld's proposed_transactions subscriber, will receive two jsons for
+                // each transaction 1 - Proposed transaction 2 - Validated transaction.
                 // Only forward proposed transaction, validated transactions are sent by Clio itself
                 if (object.contains(JS(transaction)) and !object.contains(JS(meta))) {
                     LOG(log_.debug()) << "Forwarding proposed transaction: " << object;
                     subscriptions_->forwardProposedTransaction(object);
-                } else if (object.contains(JS(type)) && object.at(JS(type)) == kJS_VALIDATION_RECEIVED) {
+                } else if (
+                    object.contains(JS(type)) && object.at(JS(type)) == kJsValidationReceived
+                ) {
                     LOG(log_.debug()) << "Forwarding validation: " << object;
                     subscriptions_->forwardValidation(object);
-                } else if (object.contains(JS(type)) && object.at(JS(type)) == kJS_MANIFEST_RECEIVED) {
+                } else if (
+                    object.contains(JS(type)) && object.at(JS(type)) == kJsManifestReceived
+                ) {
                     LOG(log_.debug()) << "Forwarding manifest: " << object;
                     subscriptions_->forwardManifest(object);
                 }
@@ -265,7 +267,10 @@ SubscriptionSource::handleMessage(std::string const& message)
 }
 
 void
-SubscriptionSource::handleError(util::requests::RequestError const& error, boost::asio::yield_context yield)
+SubscriptionSource::handleError(
+    util::requests::RequestError const& error,
+    boost::asio::yield_context yield
+)
 {
     isConnected_ = false;
     bool const wasForwarding = isForwarding_.exchange(false);
@@ -293,8 +298,8 @@ SubscriptionSource::logError(util::requests::RequestError const& error) const
     auto const& errorCodeOpt = error.errorCode();
 
     if (not errorCodeOpt or
-        (errorCodeOpt.value() != boost::asio::error::operation_aborted &&
-         errorCodeOpt.value() != boost::asio::error::connection_refused)) {
+        (*errorCodeOpt != boost::asio::error::operation_aborted &&
+         *errorCodeOpt != boost::asio::error::connection_refused)) {
         LOG(log_.error()) << error.message();
     } else {
         LOG(log_.warn()) << error.message();
@@ -305,7 +310,10 @@ void
 SubscriptionSource::setLastMessageTime()
 {
     lastMessageTimeSecondsSinceEpoch_.get().set(
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()
+        std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()
+        )
+            .count()
     );
     auto lock = lastMessageTime_.lock();
     lock.get() = std::chrono::steady_clock::now();
@@ -329,9 +337,13 @@ SubscriptionSource::setValidatedRange(std::string range)
             pairs.emplace_back(sequence, sequence);
         } else {
             if (minAndMax.size() != 2) {
-                throw std::runtime_error(fmt::format(
-                    "Error parsing range: {}.Min and max should be of size 2. Got size = {}", range, minAndMax.size()
-                ));
+                throw std::runtime_error(
+                    fmt::format(
+                        "Error parsing range: {}.Min and max should be of size 2. Got size = {}",
+                        range,
+                        minAndMax.size()
+                    )
+                );
             }
             uint32_t const min = std::stoll(minAndMax[0]);
             uint32_t const max = std::stoll(minAndMax[1]);
@@ -348,12 +360,12 @@ SubscriptionSource::setValidatedRange(std::string range)
 std::string const&
 SubscriptionSource::getSubscribeCommandJson()
 {
-    static boost::json::object const kJSON_VALUE{
+    static boost::json::object const kJsonValue{
         {"command", "subscribe"},
         {"streams", {"ledger", "manifests", "validations", "transactions_proposed"}},
     };
-    static std::string const kJSON_STRING = boost::json::serialize(kJSON_VALUE);
-    return kJSON_STRING;
+    static std::string const kJsonString = boost::json::serialize(kJsonValue);
+    return kJsonString;
 }
 
 }  // namespace etl::impl

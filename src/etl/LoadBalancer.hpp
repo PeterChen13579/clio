@@ -1,33 +1,13 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
 #include "etl/ETLState.hpp"
+#include "etl/InitialLoadObserverInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "etl/NetworkValidatedLedgersInterface.hpp"
 #include "etl/Source.hpp"
-#include "etlng/InitialLoadObserverInterface.hpp"
-#include "etlng/LoadBalancerInterface.hpp"
 #include "feed/SubscriptionManagerInterface.hpp"
 #include "rpc/Errors.hpp"
-#include "util/Assert.hpp"
 #include "util/Mutex.hpp"
 #include "util/Random.hpp"
 #include "util/ResponseExpirationCache.hpp"
@@ -49,11 +29,11 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace etl {
@@ -65,27 +45,43 @@ struct LoadBalancerTag {
     virtual ~LoadBalancerTag() = default;
 };
 
+/**
+ * @brief Concept for load balancer implementations.
+ *
+ * @tparam T The type to check; must derive from LoadBalancerTag
+ */
 template <typename T>
 concept SomeLoadBalancer = std::derived_from<T, LoadBalancerTag>;
 
 /**
  * @brief This class is used to manage connections to transaction processing processes.
  *
- * This class spawns a listener for each etl source, which listens to messages on the ledgers stream (to keep track of
- * which ledgers have been validated by the network, and the range of ledgers each etl source has). This class also
- * allows requests for ledger data to be load balanced across all possible ETL sources.
+ * This class spawns a listener for each etl source, which listens to messages on the ledgers stream
+ * (to keep track of which ledgers have been validated by the network, and the range of ledgers each
+ * etl source has). This class also allows requests for ledger data to be load balanced across all
+ * possible ETL sources.
  */
-class LoadBalancer : public etlng::LoadBalancerInterface, LoadBalancerTag {
+class LoadBalancer : public LoadBalancerInterface, LoadBalancerTag {
 public:
+    /**
+     * @brief Raw ledger object as received over gRPC
+     */
     using RawLedgerObjectType = org::xrpl::rpc::v1::RawLedgerObject;
+    /**
+     * @brief gRPC response containing the data of a single ledger
+     */
     using GetLedgerResponseType = org::xrpl::rpc::v1::GetLedgerResponse;
+    /**
+     * @brief Optional ledger response, as returned by fetchLedger()
+     */
     using OptionalGetLedgerResponseType = std::optional<GetLedgerResponseType>;
 
 private:
-    static constexpr std::uint32_t kDEFAULT_DOWNLOAD_RANGES = 16;
+    static constexpr std::uint32_t kDefaultDownloadRanges = 16;
 
     util::Logger log_{"ETL"};
-    // Forwarding cache must be destroyed after sources because sources have a callback to invalidate cache
+    // Forwarding cache must be destroyed after sources because sources have a callback to
+    // invalidate cache
     std::optional<util::ResponseExpirationCache> forwardingCache_;
     std::optional<std::string> forwardingXUserValue_;
 
@@ -93,8 +89,8 @@ private:
 
     std::vector<SourcePtr> sources_;
     std::optional<ETLState> etlState_;
-    std::uint32_t downloadRanges_ =
-        kDEFAULT_DOWNLOAD_RANGES; /*< The number of markers to use when downloading initial ledger */
+    std::uint32_t downloadRanges_ = kDefaultDownloadRanges; /*< The number of markers to use when
+                                                                 downloading initial ledger */
 
     struct ForwardingCounters {
         std::reference_wrapper<util::prometheus::CounterInt> successDuration;
@@ -105,19 +101,20 @@ private:
     } forwardingCounters_;
 
     // Using mutex instead of atomic_bool because choosing a new source to
-    // forward messages should be done with a mutual exclusion otherwise there will be a race condition
+    // forward messages should be done with a mutual exclusion otherwise there will be a race
+    // condition
     util::Mutex<bool> hasForwardingSource_{false};
 
 public:
     /**
      * @brief Value for the X-User header when forwarding admin requests
      */
-    static constexpr std::string_view kADMIN_FORWARDING_X_USER_VALUE = "clio_admin";
+    static constexpr std::string_view kAdminForwardingXUserValue = "clio_admin";
 
     /**
      * @brief Value for the X-User header when forwarding user requests
      */
-    static constexpr std::string_view kUSER_FORWARDING_X_USER_VALUE = "clio_user";
+    static constexpr std::string_view kUserForwardingXUserValue = "clio_user";
 
     /**
      * @brief Create an instance of the load balancer.
@@ -148,7 +145,7 @@ public:
      * @param backend BackendInterface implementation
      * @param subscriptions Subscription manager
      * @param randomGenerator A random generator to use for selecting sources
-     * @param validatedLedgers The network validated ledgers data structure
+     * @param validatedLedgers The network validated ledgers datastructure
      * @param sourceFactory A factory function to create a source
      * @return A shared pointer to a new instance of LoadBalancer
      */
@@ -165,41 +162,27 @@ public:
 
     /**
      * @brief Load the initial ledger, writing data to the queue.
-     * @note This function will retry indefinitely until the ledger is downloaded.
+     * @note This function will retry indefinitely until the ledger is downloaded or the download is
+     * cancelled.
      *
      * @param sequence Sequence of ledger to download
+     * @param loadObserver The observer to notify of progress
      * @param retryAfter Time to wait between retries (2 seconds by default)
-     * @return A std::vector<std::string> The ledger data
+     * @return A std::expected with ledger edge keys on success, or InitialLedgerLoadError on
+     * failure
      */
-    std::vector<std::string>
-    loadInitialLedger(uint32_t sequence, std::chrono::steady_clock::duration retryAfter = std::chrono::seconds{2})
-        override;
-
-    /**
-     * @brief Load the initial ledger, writing data to the queue.
-     * @note This function will retry indefinitely until the ledger is downloaded or the download is cancelled.
-     *
-     * @param sequence Sequence of ledger to download
-     * @param observer The observer to notify of progress
-     * @param retryAfter Time to wait between retries (2 seconds by default)
-     * @return A std::expected with ledger edge keys on success, or InitialLedgerLoadError on failure
-     */
-    etlng::InitialLedgerLoadResult
+    InitialLedgerLoadResult
     loadInitialLedger(
-        [[maybe_unused]] uint32_t sequence,
-        [[maybe_unused]] etlng::InitialLoadObserverInterface& observer,
-        [[maybe_unused]] std::chrono::steady_clock::duration retryAfter
-    ) override
-    {
-        ASSERT(false, "Not available for old ETL");
-        std::unreachable();
-    }
+        uint32_t sequence,
+        InitialLoadObserverInterface& loadObserver,
+        std::chrono::steady_clock::duration retryAfter
+    ) override;
 
     /**
      * @brief Fetch data for a specific ledger.
      *
-     * This function will continuously try to fetch data for the specified ledger until the fetch succeeds, the ledger
-     * is found in the database, or the server is shutting down.
+     * This function will continuously try to fetch data for the specified ledger until the fetch
+     * succeeds, the ledger is found in the database, or the server is shutting down.
      *
      * @param ledgerSequence Sequence of the ledger to fetch
      * @param getObjects Whether to get the account state diff between this ledger and the prior one
@@ -225,16 +208,16 @@ public:
     toJson() const override;
 
     /**
-     * @brief Forward a JSON RPC request to a randomly selected rippled node.
+     * @brief Forward a JSON RPC request to a randomly selected xrpld node.
      *
      * @param request JSON-RPC request to forward
      * @param clientIp The IP address of the peer, if known
      * @param isAdmin Whether the request is from an admin
      * @param yield The coroutine context
-     * @return Response received from rippled node as JSON object on success or error on failure
+     * @return Response received from xrpld node as JSON object on success or error on failure
      */
     std::expected<boost::json::object, rpc::CombinedError>
-    forwardToRippled(
+    forwardToXrpld(
         boost::json::object const& request,
         std::optional<std::string> const& clientIp,
         bool isAdmin,
@@ -262,17 +245,23 @@ private:
      * @brief Execute a function on a randomly selected source.
      *
      * @note f is a function that takes an Source as an argument and returns a bool.
-     * Attempt to execute f for one randomly chosen Source that has the specified ledger. If f returns false, another
-     * randomly chosen Source is used. The process repeats until f returns true.
+     * Attempt to execute f for one randomly chosen Source that has the specified ledger. If f
+     * returns false, another randomly chosen Source is used. The process repeats until f returns
+     * true.
      *
-     * @param f Function to execute. This function takes the ETL source as an argument, and returns a bool
+     * @param f Function to execute. This function takes the ETL source as an argument, and returns
+     * a bool
      * @param ledgerSequence f is executed for each Source that has this ledger
      * @param retryAfter Time to wait between retries (2 seconds by default)
      * server is shutting down
      */
     template <typename Func>
     void
-    execute(Func f, uint32_t ledgerSequence, std::chrono::steady_clock::duration retryAfter = std::chrono::seconds{2});
+    execute(
+        Func f,
+        uint32_t ledgerSequence,
+        std::chrono::steady_clock::duration retryAfter = std::chrono::seconds{2}
+    );
 
     /**
      * @brief Choose a new source to forward requests
@@ -280,13 +269,8 @@ private:
     void
     chooseForwardingSource();
 
-    std::expected<boost::json::object, rpc::CombinedError>
-    forwardToRippledImpl(
-        boost::json::object const& request,
-        std::optional<std::string> const& clientIp,
-        bool isAdmin,
-        boost::asio::yield_context yield
-    );
+    bool
+    shouldUseCache(bool isAdmin) const;
 };
 
 }  // namespace etl

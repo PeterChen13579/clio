@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/config/ConfigConstraints.hpp"
 
 #include "rpc/RPCCenter.hpp"
@@ -55,7 +36,7 @@ PortConstraint::checkValueImpl(Value const& port) const
     } else {
         p = static_cast<uint32_t>(std::get<int64_t>(port));
     }
-    if (p >= kPORT_MIN && p <= kPORT_MAX)
+    if (p >= kPortMin && p <= kPortMax)
         return std::nullopt;
     return Error{"Port does not satisfy the constraint bounds"};
 }
@@ -76,11 +57,11 @@ ValidIPConstraint::checkValueImpl(Value const& ip) const
     if (not errorCode.failed())
         return std::nullopt;
 
-    static std::regex const kHOST{
+    static std::regex const kHost{
         R"regex(^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])$)regex"
     };
 
-    if (std::regex_match(std::get<std::string>(ip), kHOST))
+    if (std::regex_match(std::get<std::string>(ip), kHost))
         return std::nullopt;
 
     return Error{"Ip is not a valid ip address or hostname"};

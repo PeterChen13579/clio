@@ -1,24 +1,6 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
+#include "util/OverloadSet.hpp"
 #include "util/Taggable.hpp"
 #include "util/build/Build.hpp"
 #include "web/ng/Connection.hpp"
@@ -26,6 +8,7 @@
 #include "web/ng/Request.hpp"
 #include "web/ng/Response.hpp"
 #include "web/ng/impl/Concepts.hpp"
+#include "web/ng/impl/SendingQueue.hpp"
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -45,10 +28,11 @@
 #include <boost/beast/websocket/stream_base.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace web::ng::impl {
 
@@ -56,14 +40,18 @@ class WsConnectionBase : public Connection {
 public:
     using Connection::Connection;
 
-    virtual std::optional<Error>
-    sendBuffer(boost::asio::const_buffer buffer, boost::asio::yield_context yield) = 0;
+    virtual std::expected<void, Error>
+    sendShared(std::shared_ptr<std::string> message, boost::asio::yield_context yield) = 0;
 };
 
 template <typename StreamType>
 class WsConnection : public WsConnectionBase {
     boost::beast::websocket::stream<StreamType> stream_;
     boost::beast::http::request<boost::beast::http::string_body> initialRequest_;
+
+    using MessageType = std::variant<Response, std::shared_ptr<std::string>>;
+    SendingQueue<MessageType> sendingQueue_;
+
     bool closed_{false};
 
 public:
@@ -72,58 +60,79 @@ public:
         std::string ip,
         boost::beast::flat_buffer buffer,
         boost::beast::http::request<boost::beast::http::string_body> initialRequest,
-        util::TagDecoratorFactory const& tagDecoratorFactory
+        util::TagDecoratorFactory const& tagDecoratorFactory,
+        size_t maxSendingQueueSize
     )
         : WsConnectionBase(std::move(ip), std::move(buffer), tagDecoratorFactory)
         , stream_(std::move(stream))
         , initialRequest_(std::move(initialRequest))
+        , sendingQueue_{
+              [this](MessageType const& message, auto&& yield) {
+                  boost::asio::const_buffer const buffer = std::visit(
+                      util::OverloadSet{
+                          [](Response const& r) -> boost::asio::const_buffer {
+                              return r.asWsResponse();
+                          },
+                          [](std::shared_ptr<std::string> const& m) -> boost::asio::const_buffer {
+                              return boost::asio::buffer(*m);
+                          },
+                      },
+                      message
+                  );
+                  stream_.async_write(buffer, yield);
+              },
+              maxSendingQueueSize,
+          }
     {
         setupWsStream();
     }
 
-    std::optional<Error>
+    ~WsConnection() override = default;
+    WsConnection(WsConnection&&) = delete;
+    WsConnection&
+    operator=(WsConnection&&) = delete;
+    WsConnection(WsConnection const&) = delete;
+    WsConnection&
+    operator=(WsConnection const&) = delete;
+
+    std::expected<void, Error>
     performHandshake(boost::asio::yield_context yield)
     {
         Error error;
         stream_.async_accept(initialRequest_, yield[error]);
         if (error)
-            return error;
-        return std::nullopt;
+            return std::unexpected{error};
+        return {};
     }
 
-    bool
+    [[nodiscard]] bool
     wasUpgraded() const override
     {
         return true;
     }
 
-    std::optional<Error>
-    sendBuffer(boost::asio::const_buffer buffer, boost::asio::yield_context yield) override
+    std::expected<void, Error>
+    sendShared(std::shared_ptr<std::string> message, boost::asio::yield_context yield) override
     {
-        boost::beast::websocket::stream_base::timeout timeoutOption{};
-        stream_.get_option(timeoutOption);
-
-        boost::system::error_code error;
-        stream_.async_write(buffer, yield[error]);
-        if (error)
-            return error;
-        return std::nullopt;
+        return sendingQueue_.send(std::move(message), yield);
     }
 
     void
     setTimeout(std::chrono::steady_clock::duration newTimeout) override
     {
         boost::beast::websocket::stream_base::timeout wsTimeout =
-            boost::beast::websocket::stream_base::timeout::suggested(boost::beast::role_type::server);
+            boost::beast::websocket::stream_base::timeout::suggested(
+                boost::beast::role_type::server
+            );
         wsTimeout.idle_timeout = newTimeout;
         wsTimeout.handshake_timeout = newTimeout;
         stream_.set_option(wsTimeout);
     }
 
-    std::optional<Error>
+    std::expected<void, Error>
     send(Response response, boost::asio::yield_context yield) override
     {
-        return sendBuffer(response.asWsResponse(), yield);
+        return sendingQueue_.send(std::move(response), yield);
     }
 
     std::expected<Request, Error>
@@ -146,8 +155,9 @@ public:
         if (closed_)
             return;
 
-        // This should be set before the async_close(). Otherwise there is a possibility to have multiple coroutines
-        // waiting on async_close(), but only one will be woken up after the actual close happened, others will hang.
+        // This should be set before the async_close(). Otherwise there is a possibility to have
+        // multiple coroutines waiting on async_close(), but only one will be woken up after the
+        // actual close happened, others will hang.
         closed_ = true;
 
         boost::system::error_code error;  // unused
@@ -160,11 +170,15 @@ private:
     {
         // Disable the timeout. The websocket::stream uses its own timeout settings.
         boost::beast::get_lowest_layer(stream_).expires_never();
-        setTimeout(kDEFAULT_TIMEOUT);
+        setTimeout(kDefaultTimeout);
         stream_.set_option(
-            boost::beast::websocket::stream_base::decorator([](boost::beast::websocket::response_type& res) {
-                res.set(boost::beast::http::field::server, util::build::getClioFullVersionString());
-            })
+            boost::beast::websocket::stream_base::decorator(
+                [](boost::beast::websocket::response_type& res) {
+                    res.set(
+                        boost::beast::http::field::server, util::build::getClioFullVersionString()
+                    );
+                }
+            )
         );
     }
 };
@@ -180,15 +194,21 @@ makeWsConnection(
     boost::beast::flat_buffer buffer,
     boost::beast::http::request<boost::beast::http::string_body> request,
     util::TagDecoratorFactory const& tagDecoratorFactory,
+    size_t maxSendingQueueSize,
     boost::asio::yield_context yield
 )
 {
     auto connection = std::make_unique<WsConnection<StreamType>>(
-        std::forward<StreamType>(stream), std::move(ip), std::move(buffer), std::move(request), tagDecoratorFactory
+        std::forward<StreamType>(stream),
+        std::move(ip),
+        std::move(buffer),
+        std::move(request),
+        tagDecoratorFactory,
+        maxSendingQueueSize
     );
-    auto maybeError = connection->performHandshake(yield);
-    if (maybeError.has_value())
-        return std::unexpected{maybeError.value()};
+    auto const expectedSuccess = connection->performHandshake(yield);
+    if (not expectedSuccess.has_value())
+        return std::unexpected{expectedSuccess.error()};
     return connection;
 }
 

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-   Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "web/dosguard/DOSGuard.hpp"
 
 #include "util/Assert.hpp"
@@ -71,11 +52,12 @@ DOSGuard::isOk(std::string const& ip) const noexcept
             auto const [transferredByte, requests] = it->second;
             if (transferredByte > maxFetches_ || requests > maxRequestCount_) {
                 LOG(log_.warn()) << "Dosguard: Client surpassed the rate limit. ip = " << ip
-                                 << " Transferred Byte: " << transferredByte << "; Requests: " << requests;
+                                 << " Transferred Byte: " << transferredByte
+                                 << "; Requests: " << requests;
                 return false;
             }
         }
-        auto it = lock->ipConnCount.find(ip);
+        auto const it = lock->ipConnCount.find(ip);
         if (it != lock->ipConnCount.end()) {
             if (it->second > maxConnCount_) {
                 LOG(log_.warn()) << "Dosguard: Client surpassed the rate limit. ip = " << ip
@@ -151,9 +133,8 @@ DOSGuard::getWhitelist(ClioConfigDefinition const& config)
     std::unordered_set<std::string> ips;
     auto const whitelist = config.getArray("dos_guard.whitelist");
 
-    for (auto it = whitelist.begin<ValueView>(); it != whitelist.end<ValueView>(); ++it) {
-        ips.insert((*it).asString());
-    }
+    for (auto const& ip : whitelist.values())
+        ips.insert(ip.asString());
 
     return ips;
 }

@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -25,8 +6,16 @@
 #include <cstdint>
 #include <functional>
 
+/**
+ * @brief Prometheus metrics: counters, gauges, histograms and their registry and serialization
+ */
 namespace util::prometheus {
 
+/**
+ * @brief Specifies an integer metric implementation that can back AnyBool (e.g. GaugeInt)
+ *
+ * @tparam T The type to check; must provide set(int64_t) and value() returning int64_t
+ */
 template <typename T>
 concept SomeBoolImpl = requires(T a) {
     { a.set(0) } -> std::same_as<void>;
@@ -36,6 +25,8 @@ concept SomeBoolImpl = requires(T a) {
 /**
  * @brief A wrapped to provide bool interface for a Prometheus metric
  * @note Prometheus does not have a native bool type, so we use a counter with a value of 0 or 1
+ *
+ * @tparam ImplType The underlying integer metric type storing 0 or 1
  */
 template <SomeBoolImpl ImplType>
 class AnyBool {

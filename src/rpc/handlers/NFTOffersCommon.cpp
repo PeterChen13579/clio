@@ -1,25 +1,5 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/handlers/NFTOffersCommon.hpp"
 
-#include "rpc/Errors.hpp"
 #include "rpc/JS.hpp"
 #include "rpc/RPCHelpers.hpp"
 #include "rpc/common/Types.hpp"
@@ -29,8 +9,9 @@
 #include <boost/json/conversion.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
-#include <boost/json/value_to.hpp>
+#include <rpcspec/Errors.hpp>
 #include <xrpl/basics/base_uint.h>
+#include <xrpl/basics/strHex.h>
 #include <xrpl/protocol/AccountID.h>
 #include <xrpl/protocol/Indexes.h>
 #include <xrpl/protocol/Keylet.h>
@@ -50,16 +31,16 @@
 #include <utility>
 #include <vector>
 
-using namespace ripple;
+using namespace xrpl;
 using namespace ::rpc;
 
-namespace ripple {
+namespace xrpl {
 
 // TODO: move to some common serialization impl place
 inline static void
 tag_invoke(boost::json::value_from_tag, boost::json::value& jv, SLE const& offer)
 {
-    auto amount = ::toBoostJson(offer.getFieldAmount(sfAmount).getJson(JsonOptions::none));
+    auto amount = ::toBoostJson(offer.getFieldAmount(sfAmount).getJson(JsonOptions::Values::None));
 
     boost::json::object obj = {
         {JS(nft_offer_index), to_string(offer.key())},
@@ -77,59 +58,65 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, SLE const& offer
     jv = std::move(obj);
 }
 
-}  // namespace ripple
+}  // namespace xrpl
 
 namespace rpc {
 
 NFTOffersHandlerBase::Result
 NFTOffersHandlerBase::iterateOfferDirectory(
     Input input,
-    ripple::uint256 const& tokenID,
-    ripple::Keylet const& directory,
+    xrpl::uint256 const& tokenID,
+    xrpl::Keylet const& directory,
     boost::asio::yield_context yield
 ) const
 {
     auto const range = sharedPtrBackend_->fetchLedgerRange();
     ASSERT(range.has_value(), "NFTOffersCommon's ledger range must be available");
 
-    auto const expectedLgrInfo = getLedgerHeaderFromHashOrSeq(
-        *sharedPtrBackend_, yield, input.ledgerHash, input.ledgerIndex, range->maxSequence
+    auto const expectedLgrInfo = getLedgerHeaderFromLedgerSpecifier(
+        *sharedPtrBackend_,
+        yield,
+        input.ledger,
+        range->maxSequence  // NOLINT(bugprone-unchecked-optional-access)
     );
 
-    if (!expectedLgrInfo.has_value())
+    if (not expectedLgrInfo.has_value())
         return Error{expectedLgrInfo.error()};
 
-    auto const& lgrInfo = expectedLgrInfo.value();
+    auto const& lgrInfo = *expectedLgrInfo;
 
     // TODO: just check for existence without pulling
     if (not sharedPtrBackend_->fetchLedgerObject(directory.key, lgrInfo.seq, yield))
-        return Error{Status{RippledError::rpcOBJECT_NOT_FOUND, "notFound"}};
+        return Error{Status{XrpldError::RpcObjectNotFound, "notFound"}};
 
-    auto output = Output{.nftID = input.nftID, .offers = {}, .limit = {}, .marker = {}};
-    auto offers = std::vector<ripple::SLE>{};
+    auto output =
+        Output{.nftID = xrpl::strHex(input.nftID), .offers = {}, .limit = {}, .marker = {}};
+    auto offers = std::vector<xrpl::SLE>{};
     auto reserve = input.limit;
     auto cursor = uint256{};
     auto startHint = uint64_t{0ul};
 
     if (input.marker) {
-        cursor = uint256(input.marker->c_str());
+        cursor = *input.marker;
 
-        // We have a start point. Use limit - 1 from the result and use the very last one for the resume.
-        auto const sle = [this, &cursor, &lgrInfo, yield]() -> std::shared_ptr<SLE const> {
-            auto const key = keylet::nftoffer(cursor).key;
+        // We have a start point. Use limit - 1 from the result and use the very last one for the
+        // resume.
+        auto const sle = [this, &cursor, &lgrInfo, yield] -> std::shared_ptr<SLE const> {
+            auto const key = keylet::nftokenOffer(cursor).key;
 
-            if (auto const blob = sharedPtrBackend_->fetchLedgerObject(key, lgrInfo.seq, yield); blob)
+            if (auto const blob = sharedPtrBackend_->fetchLedgerObject(key, lgrInfo.seq, yield);
+                blob)
                 return std::make_shared<SLE const>(SerialIter{blob->data(), blob->size()}, key);
 
             return nullptr;
         }();
 
-        if (!sle || sle->getFieldU16(ripple::sfLedgerEntryType) != ripple::ltNFTOKEN_OFFER ||
-            tokenID != sle->getFieldH256(ripple::sfNFTokenID)) {
-            return Error{Status{RippledError::rpcINVALID_PARAMS}};
+        if (!sle || sle->getFieldU16(xrpl::sfLedgerEntryType) != xrpl::ltNFTOKEN_OFFER ||
+            tokenID != sle->getFieldH256(xrpl::sfNFTokenID)) {
+            return Error{Status{XrpldError::RpcInvalidParams}};
         }
 
-        startHint = sle->getFieldU64(ripple::sfNFTokenOfferNode);
+        startHint = sle->getFieldU64(xrpl::sfNFTokenOfferNode);
         output.offers.push_back(*sle);
         offers.reserve(reserve);
     } else {
@@ -145,8 +132,8 @@ NFTOffersHandlerBase::iterateOfferDirectory(
         lgrInfo.seq,
         reserve,
         yield,
-        [&offers](ripple::SLE&& offer) {
-            if (offer.getType() == ripple::ltNFTOKEN_OFFER) {
+        [&offers](xrpl::SLE&& offer) {
+            if (offer.getType() == xrpl::ltNFTOKEN_OFFER) {
                 offers.push_back(std::move(offer));
                 return true;
             }
@@ -170,7 +157,11 @@ NFTOffersHandlerBase::iterateOfferDirectory(
 }
 
 void
-tag_invoke(boost::json::value_from_tag, boost::json::value& jv, NFTOffersHandlerBase::Output const& output)
+tag_invoke(
+    boost::json::value_from_tag,
+    boost::json::value& jv,
+    NFTOffersHandlerBase::Output const& output
+)
 {
     using boost::json::value_from;
 
@@ -181,40 +172,12 @@ tag_invoke(boost::json::value_from_tag, boost::json::value& jv, NFTOffersHandler
     };
 
     if (output.marker)
-        object[JS(marker)] = *(output.marker);
+        object[JS(marker)] = *output.marker;
 
     if (output.limit)
-        object[JS(limit)] = *(output.limit);
+        object[JS(limit)] = *output.limit;
 
     jv = std::move(object);
-}
-
-NFTOffersHandlerBase::Input
-tag_invoke(boost::json::value_to_tag<NFTOffersHandlerBase::Input>, boost::json::value const& jv)
-{
-    auto input = NFTOffersHandlerBase::Input{};
-    auto const& jsonObject = jv.as_object();
-
-    input.nftID = boost::json::value_to<std::string>(jsonObject.at(JS(nft_id)));
-
-    if (jsonObject.contains(JS(ledger_hash)))
-        input.ledgerHash = boost::json::value_to<std::string>(jsonObject.at(JS(ledger_hash)));
-
-    if (jsonObject.contains(JS(ledger_index))) {
-        if (!jsonObject.at(JS(ledger_index)).is_string()) {
-            input.ledgerIndex = jsonObject.at(JS(ledger_index)).as_int64();
-        } else if (jsonObject.at(JS(ledger_index)).as_string() != "validated") {
-            input.ledgerIndex = std::stoi(boost::json::value_to<std::string>(jsonObject.at(JS(ledger_index))));
-        }
-    }
-
-    if (jsonObject.contains(JS(marker)))
-        input.marker = boost::json::value_to<std::string>(jsonObject.at(JS(marker)));
-
-    if (jsonObject.contains(JS(limit)))
-        input.limit = jsonObject.at(JS(limit)).as_int64();
-
-    return input;
 }
 
 }  // namespace rpc

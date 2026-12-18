@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "util/Assert.hpp"
@@ -86,42 +67,83 @@ struct MockPrometheusImpl : PrometheusInterface {
     MockPrometheusImpl() : PrometheusInterface(true, true)
     {
         EXPECT_CALL(*this, boolMetric)
-            .WillRepeatedly([this](std::string name, Labels labels, std::optional<std::string>) -> Bool {
-                return Bool{getMetric<GaugeInt>(std::move(name), std::move(labels))};
-            });
+            .WillRepeatedly(
+                [this](std::string name, Labels labels, std::optional<std::string>) -> Bool {
+                    return Bool{getMetric<GaugeInt>(std::move(name), std::move(labels))};
+                }
+            );
         EXPECT_CALL(*this, counterInt)
-            .WillRepeatedly([this](std::string name, Labels labels, std::optional<std::string>) -> CounterInt& {
-                return getMetric<CounterInt>(std::move(name), std::move(labels));
-            });
+            .WillRepeatedly(
+                [this](std::string name, Labels labels, std::optional<std::string>) -> CounterInt& {
+                    return getMetric<CounterInt>(std::move(name), std::move(labels));
+                }
+            );
         EXPECT_CALL(*this, counterDouble)
-            .WillRepeatedly([this](std::string name, Labels labels, std::optional<std::string>) -> CounterDouble& {
-                return getMetric<CounterDouble>(std::move(name), std::move(labels));
-            });
+            .WillRepeatedly(
+                [this](
+                    std::string name, Labels labels, std::optional<std::string>
+                ) -> CounterDouble& {
+                    return getMetric<CounterDouble>(std::move(name), std::move(labels));
+                }
+            );
         EXPECT_CALL(*this, gaugeInt)
-            .WillRepeatedly([this](std::string name, Labels labels, std::optional<std::string>) -> GaugeInt& {
-                return getMetric<GaugeInt>(std::move(name), std::move(labels));
-            });
+            .WillRepeatedly(
+                [this](std::string name, Labels labels, std::optional<std::string>) -> GaugeInt& {
+                    return getMetric<GaugeInt>(std::move(name), std::move(labels));
+                }
+            );
         EXPECT_CALL(*this, gaugeDouble)
-            .WillRepeatedly([this](std::string name, Labels labels, std::optional<std::string>) -> GaugeDouble& {
-                return getMetric<GaugeDouble>(std::move(name), std::move(labels));
-            });
+            .WillRepeatedly(
+                [this](
+                    std::string name, Labels labels, std::optional<std::string>
+                ) -> GaugeDouble& {
+                    return getMetric<GaugeDouble>(std::move(name), std::move(labels));
+                }
+            );
         EXPECT_CALL(*this, histogramInt)
             .WillRepeatedly(
-                [this](std::string name, Labels labels, std::vector<std::int64_t> const&, std::optional<std::string>)
-                    -> HistogramInt& { return getMetric<HistogramInt>(std::move(name), std::move(labels)); }
+                [this](
+                    std::string name,
+                    Labels labels,
+                    std::vector<std::int64_t> const&,
+                    std::optional<std::string>
+                ) -> HistogramInt& {
+                    return getMetric<HistogramInt>(std::move(name), std::move(labels));
+                }
             );
         EXPECT_CALL(*this, histogramDouble)
             .WillRepeatedly(
-                [this](std::string name, Labels labels, std::vector<double> const&, std::optional<std::string>)
-                    -> HistogramDouble& { return getMetric<HistogramDouble>(std::move(name), std::move(labels)); }
+                [this](
+                    std::string name,
+                    Labels labels,
+                    std::vector<double> const&,
+                    std::optional<std::string>
+                ) -> HistogramDouble& {
+                    return getMetric<HistogramDouble>(std::move(name), std::move(labels));
+                }
             );
     }
 
     MOCK_METHOD(Bool, boolMetric, (std::string, Labels, std::optional<std::string>), (override));
-    MOCK_METHOD(CounterInt&, counterInt, (std::string, Labels, std::optional<std::string>), (override));
-    MOCK_METHOD(CounterDouble&, counterDouble, (std::string, Labels, std::optional<std::string>), (override));
+    MOCK_METHOD(
+        CounterInt&,
+        counterInt,
+        (std::string, Labels, std::optional<std::string>),
+        (override)
+    );
+    MOCK_METHOD(
+        CounterDouble&,
+        counterDouble,
+        (std::string, Labels, std::optional<std::string>),
+        (override)
+    );
     MOCK_METHOD(GaugeInt&, gaugeInt, (std::string, Labels, std::optional<std::string>), (override));
-    MOCK_METHOD(GaugeDouble&, gaugeDouble, (std::string, Labels, std::optional<std::string>), (override));
+    MOCK_METHOD(
+        GaugeDouble&,
+        gaugeDouble,
+        (std::string, Labels, std::optional<std::string>),
+        (override)
+    );
     MOCK_METHOD(
         HistogramInt&,
         histogramInt,
@@ -142,7 +164,7 @@ struct MockPrometheusImpl : PrometheusInterface {
     {
         auto labelsString = labels.serialize();
         auto const key = name + labelsString;
-        auto it = metrics.find(key);
+        auto const it = metrics.find(key);
         if (it == metrics.end()) {
             return makeMetric<MetricType>(std::move(name), std::move(labelsString));
         }
@@ -158,24 +180,32 @@ struct MockPrometheusImpl : PrometheusInterface {
     {
         std::unique_ptr<MetricBase> metric;
         auto const key = name + labelsString;
+        // Metric constructors require a non-const mock reference
+        // NOLINTBEGIN(misc-const-correctness)
         if constexpr (std::is_same_v<MetricType, GaugeInt> or std::is_same_v<MetricType, Bool>) {
             auto& impl = counterIntImpls[key];
             metric = std::make_unique<GaugeInt>(name, labelsString, impl);
         } else if constexpr (std::is_same_v<MetricType, CounterInt>) {
             auto& impl = counterUintImpls[key];
             metric = std::make_unique<MetricType>(name, labelsString, impl);
-        } else if constexpr (std::is_same_v<MetricType, GaugeDouble> || std::is_same_v<MetricType, CounterDouble>) {
+        } else if constexpr (
+            std::is_same_v<MetricType, GaugeDouble> || std::is_same_v<MetricType, CounterDouble>
+        ) {
             auto& impl = counterDoubleImpls[key];
             metric = std::make_unique<MetricType>(name, labelsString, impl);
         } else if constexpr (std::is_same_v<MetricType, HistogramInt>) {
             auto& impl = histogramIntImpls[key];
-            metric = std::make_unique<MetricType>(name, labelsString, std::vector<std::int64_t>{1}, impl);
+            metric = std::make_unique<MetricType>(
+                name, labelsString, std::vector<std::int64_t>{1}, impl
+            );
         } else if constexpr (std::is_same_v<MetricType, HistogramDouble>) {
             auto& impl = histogramDoubleImpls[key];
-            metric = std::make_unique<MetricType>(name, labelsString, std::vector<double>{1.}, impl);
+            metric =
+                std::make_unique<MetricType>(name, labelsString, std::vector<double>{1.}, impl);
         } else {
             throw std::runtime_error("Wrong metric type");
         }
+        // NOLINTEND(misc-const-correctness)
         auto* ptr = metrics.emplace(key, std::move(metric)).first->second.get();
         auto metricPtr = dynamic_cast<MetricType*>(ptr);
         ASSERT(metricPtr != nullptr, "Wrong metric type");
@@ -183,11 +213,14 @@ struct MockPrometheusImpl : PrometheusInterface {
     }
 
     std::unordered_map<std::string, std::unique_ptr<MetricBase>> metrics;
+
     std::unordered_map<std::string, ::testing::StrictMock<MockCounterImplInt>> counterIntImpls;
     std::unordered_map<std::string, ::testing::StrictMock<MockCounterImplUint>> counterUintImpls;
-    std::unordered_map<std::string, ::testing::StrictMock<MockCounterImplDouble>> counterDoubleImpls;
+    std::unordered_map<std::string, ::testing::StrictMock<MockCounterImplDouble>>
+        counterDoubleImpls;
     std::unordered_map<std::string, ::testing::StrictMock<MockHistogramImplInt>> histogramIntImpls;
-    std::unordered_map<std::string, ::testing::StrictMock<MockHistogramImplDouble>> histogramDoubleImpls;
+    std::unordered_map<std::string, ::testing::StrictMock<MockHistogramImplDouble>>
+        histogramDoubleImpls;
 };
 
 /**
@@ -209,10 +242,16 @@ struct WithMockPrometheus : virtual ::testing::Test {
             std::cerr << "\n";
         }
         config::ClioConfigDefinition const config{
-            {"prometheus.compress_reply", config::ConfigValue{config::ConfigType::Boolean}.defaultValue(true)},
-            {"prometheus.enabled", config::ConfigValue{config::ConfigType::Boolean}.defaultValue(true)}
+            {
+                "prometheus.compress_reply",
+                config::ConfigValue{config::ConfigType::Boolean}.defaultValue(true),
+            },
+            {
+                "prometheus.enabled",
+                config::ConfigValue{config::ConfigType::Boolean}.defaultValue(true),
+            },
         };
-        PrometheusService::init(config);
+        PrometheusService::replaceInstance(nullptr);
     }
 
     static MockPrometheusImpl&
@@ -239,7 +278,9 @@ struct WithMockPrometheus : virtual ::testing::Test {
             return mockPrometheusPtr->counterIntImpls[key];
         } else if constexpr (std::is_same_v<MetricType, CounterInt>) {
             return mockPrometheusPtr->counterUintImpls[key];
-        } else if constexpr (std::is_same_v<MetricType, GaugeDouble> || std::is_same_v<MetricType, CounterDouble>) {
+        } else if constexpr (
+            std::is_same_v<MetricType, GaugeDouble> || std::is_same_v<MetricType, CounterDouble>
+        ) {
             return mockPrometheusPtr->counterDoubleImpls[key];
         } else if constexpr (std::is_same_v<MetricType, HistogramInt>) {
             return mockPrometheusPtr->histogramIntImpls[key];
@@ -256,20 +297,30 @@ struct WithMockPrometheus : virtual ::testing::Test {
 /**
  * @note this class should be the first in the inheritance list
  */
-struct WithPrometheus : virtual ::testing::Test {
-    WithPrometheus()
+template <bool IsEnabled = true>
+struct WithPrometheusImpl : virtual ::testing::Test {
+    WithPrometheusImpl()
     {
         config::ClioConfigDefinition const config{
-            {"prometheus.compress_reply", config::ConfigValue{config::ConfigType::Boolean}.defaultValue(false)},
-            {"prometheus.enabled", config::ConfigValue{config::ConfigType::Boolean}.defaultValue(true)}
+            {
+                "prometheus.compress_reply",
+                config::ConfigValue{config::ConfigType::Boolean}.defaultValue(false),
+            },
+            {
+                "prometheus.enabled",
+                config::ConfigValue{config::ConfigType::Boolean}.defaultValue(IsEnabled),
+            },
         };
         PrometheusService::init(config);
     }
 
-    ~WithPrometheus() override
+    ~WithPrometheusImpl() override
     {
         PrometheusService::replaceInstance(nullptr);
     }
 };
+
+using WithPrometheus = WithPrometheusImpl<>;
+using WithPrometheusDisabled = WithPrometheusImpl<false>;
 
 }  // namespace util::prometheus

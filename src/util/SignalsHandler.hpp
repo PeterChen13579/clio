@@ -1,45 +1,25 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
-#include "util/async/context/BasicExecutionContext.hpp"
 #include "util/config/ConfigDefinition.hpp"
 #include "util/log/Logger.hpp"
 
-#include <boost/asio/executor_work_guard.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/steady_timer.hpp>
 #include <boost/signals2/signal.hpp>
-#include <boost/signals2/variadic_signal.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <concepts>
+#include <condition_variable>
 #include <csignal>
 #include <cstdlib>
 #include <functional>
-#include <optional>
+#include <mutex>
+#include <thread>
 
 namespace util {
-
 namespace impl {
+
 class SignalsHandlerStatic;
+
 }  // namespace impl
 
 /**
@@ -47,13 +27,22 @@ class SignalsHandlerStatic;
  * @note There could be only one instance of this class.
  */
 class SignalsHandler {
+    /**
+     * @brief States of the signal handler state machine.
+     */
+    enum class State { WaitingForSignal, GracefulShutdown, ForceExit, NormalExit };
+
     std::chrono::steady_clock::duration gracefulPeriod_;
-    async::PoolExecutionContext context_;
-    std::optional<async::PoolExecutionContext::ScheduledOperation<void>> timer_;
+    std::function<void()> forceExitHandler_;
 
     boost::signals2::signal<void()> stopSignal_;
-    std::function<void(int)> stopHandler_;
-    std::function<void(int)> secondSignalHandler_;
+
+    std::atomic<bool> signalReceived_{false};
+    std::atomic<State> state_{State::WaitingForSignal};
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::thread workerThread_;
 
     friend class impl::SignalsHandlerStatic;
 
@@ -61,7 +50,11 @@ public:
     /**
      * @brief Enum for stop priority.
      */
-    enum class Priority { StopFirst = 0, Normal = 1, StopLast = 2 };
+    enum class Priority {
+        StopFirst = 0,  ///< Callbacks run before Normal and StopLast ones
+        Normal = 1,     ///< Default priority
+        StopLast = 2,   ///< Callbacks run after StopFirst and Normal ones
+    };
 
     /**
      * @brief Create SignalsHandler object.
@@ -71,7 +64,7 @@ public:
      */
     SignalsHandler(
         util::config::ClioConfigDefinition const& config,
-        std::function<void()> forceExitHandler = kDEFAULT_FORCE_EXIT_HANDLER
+        std::function<void()> forceExitHandler = kDefaultForceExitHandler
     );
 
     SignalsHandler(SignalsHandler const&) = delete;
@@ -100,15 +93,16 @@ public:
         stopSignal_.connect(static_cast<int>(priority), std::forward<SomeCallback>(callback));
     }
 
-    static constexpr auto kHANDLED_SIGNALS = {SIGINT, SIGTERM};
-
-private:
     /**
-     * @brief Cancel scheduled force exit if any.
+     * @brief Notify the signal handler that graceful shutdown has completed.
+     * This allows the handler to transition to NormalExit state.
      */
     void
-    cancelTimer();
+    notifyGracefulShutdownComplete();
 
+    static constexpr auto kHandledSignals = {SIGINT, SIGTERM};  ///< The signals that trigger a stop
+
+private:
     /**
      * @brief Set signal handler for handled signals.
      *
@@ -117,7 +111,13 @@ private:
     static void
     setHandler(void (*handler)(int) = nullptr);
 
-    static constexpr auto kDEFAULT_FORCE_EXIT_HANDLER = []() { std::exit(EXIT_FAILURE); };
+    /**
+     * @brief Run the state machine loop in a worker thread.
+     */
+    void
+    runStateMachine();
+
+    static constexpr auto kDefaultForceExitHandler = [] { std::exit(EXIT_FAILURE); };
 };
 
 }  // namespace util

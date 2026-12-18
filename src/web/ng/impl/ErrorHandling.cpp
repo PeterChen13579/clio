@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "web/ng/impl/ErrorHandling.hpp"
 
 #include "rpc/Errors.hpp"
@@ -27,7 +8,8 @@
 
 #include <boost/beast/http/status.hpp>
 #include <boost/json/object.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
+#include <rpcspec/Errors.hpp>
 #include <xrpl/protocol/jss.h>
 
 #include <optional>
@@ -42,7 +24,11 @@ namespace web::ng::impl {
 namespace {
 
 boost::json::object
-composeErrorImpl(auto const& error, Request const& rawRequest, std::optional<boost::json::object> const& request)
+composeErrorImpl(
+    auto const& error,
+    Request const& rawRequest,
+    std::optional<boost::json::object> const& request
+)
 {
     auto e = rpc::makeError(error);
 
@@ -57,7 +43,7 @@ composeErrorImpl(auto const& error, Request const& rawRequest, std::optional<boo
         if (not rawRequest.isHttp())
             appendFieldIfExist(JS(api_version));
 
-        e[JS(request)] = request.value();
+        e[JS(request)] = *request;
     }
 
     if (not rawRequest.isHttp()) {
@@ -80,12 +66,14 @@ ErrorHelper::makeError(rpc::Status const& err) const
         return Response{http::status::bad_request, composeError(err), rawRequest_};
     }
 
-    // Note: a collection of crutches to match rippled output follows
+    // Note: a collection of crutches to match xrpld output follows
     if (auto const clioCode = std::get_if<rpc::ClioError>(&err.code)) {
         switch (*clioCode) {
             case rpc::ClioError::RpcInvalidApiVersion:
                 return Response{
-                    http::status::bad_request, std::string{rpc::getErrorInfo(*clioCode).error}, rawRequest_
+                    http::status::bad_request,
+                    std::string{rpc::getErrorInfo(*clioCode).error},
+                    rawRequest_
                 };
             case rpc::ClioError::RpcCommandIsMissing:
                 return Response{http::status::bad_request, "Null method", rawRequest_};
@@ -105,12 +93,13 @@ ErrorHelper::makeError(rpc::Status const& err) const
             case rpc::ClioError::RpcFieldNotFoundTransaction:
             case rpc::ClioError::RpcMalformedOracleDocumentId:
             case rpc::ClioError::RpcMalformedAuthorizedCredentials:
-            case rpc::ClioError::RpcEntryNotFound:
-            case rpc::ClioError::EtlConnectionError:
-            case rpc::ClioError::EtlRequestError:
-            case rpc::ClioError::EtlRequestTimeout:
-            case rpc::ClioError::EtlInvalidResponse:
-                ASSERT(false, "Unknown rpc error code {}", static_cast<int>(*clioCode));  // this should never happen
+            case rpc::ClioError::RpcForwardingConnectionError:
+            case rpc::ClioError::RpcForwardingRequestError:
+            case rpc::ClioError::RpcForwardingTimeout:
+            case rpc::ClioError::RpcForwardingInvalidResponse:
+                ASSERT(
+                    false, "Unknown rpc error code {}", static_cast<int>(*clioCode)
+                );  // this should never happen
                 break;
         }
     }
@@ -121,33 +110,45 @@ ErrorHelper::makeError(rpc::Status const& err) const
 Response
 ErrorHelper::makeInternalError() const
 {
-    return Response{http::status::internal_server_error, composeError(rpc::RippledError::rpcINTERNAL), rawRequest_};
+    return Response{
+        http::status::internal_server_error, composeError(rpc::XrpldError::RpcInternal), rawRequest_
+    };
 }
 
 Response
 ErrorHelper::makeNotReadyError() const
 {
-    return Response{http::status::ok, composeError(rpc::RippledError::rpcNOT_READY), rawRequest_};
+    return Response{http::status::ok, composeError(rpc::XrpldError::RpcNotReady), rawRequest_};
 }
 
 Response
 ErrorHelper::makeTooBusyError() const
 {
     if (not rawRequest_.get().isHttp()) {
-        return Response{http::status::too_many_requests, rpc::makeError(rpc::RippledError::rpcTOO_BUSY), rawRequest_};
+        return Response{
+            http::status::too_many_requests,
+            rpc::makeError(rpc::XrpldError::RpcTooBusy),
+            rawRequest_
+        };
     }
 
-    return Response{http::status::service_unavailable, rpc::makeError(rpc::RippledError::rpcTOO_BUSY), rawRequest_};
+    return Response{
+        http::status::service_unavailable, rpc::makeError(rpc::XrpldError::RpcTooBusy), rawRequest_
+    };
 }
 
 Response
 ErrorHelper::makeJsonParsingError() const
 {
     if (not rawRequest_.get().isHttp()) {
-        return Response{http::status::bad_request, rpc::makeError(rpc::RippledError::rpcBAD_SYNTAX), rawRequest_};
+        return Response{
+            http::status::bad_request, rpc::makeError(rpc::XrpldError::RpcBadSyntax), rawRequest_
+        };
     }
 
-    return Response{http::status::bad_request, fmt::format("Unable to parse JSON from the request"), rawRequest_};
+    return Response{
+        http::status::bad_request, fmt::format("Unable to parse JSON from the request"), rawRequest_
+    };
 }
 
 boost::json::object
@@ -157,7 +158,7 @@ ErrorHelper::composeError(rpc::Status const& error) const
 }
 
 boost::json::object
-ErrorHelper::composeError(rpc::RippledError error) const
+ErrorHelper::composeError(rpc::XrpldError error) const
 {
     return composeErrorImpl(error, rawRequest_, request_);
 }

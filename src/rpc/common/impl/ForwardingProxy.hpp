@@ -1,25 +1,6 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
-#include "etlng/LoadBalancerInterface.hpp"
+#include "etl/LoadBalancerInterface.hpp"
 #include "rpc/Errors.hpp"
 #include "rpc/RPCCenter.hpp"
 #include "rpc/RPCHelpers.hpp"
@@ -41,13 +22,13 @@ template <typename CountersType, typename HandlerProviderType>
 class ForwardingProxy {
     util::Logger log_{"RPC"};
 
-    std::shared_ptr<etlng::LoadBalancerInterface> balancer_;
+    std::shared_ptr<etl::LoadBalancerInterface> balancer_;
     std::reference_wrapper<CountersType> counters_;
     std::shared_ptr<HandlerProviderType const> handlerProvider_;
 
 public:
     ForwardingProxy(
-        std::shared_ptr<etlng::LoadBalancerInterface> const& balancer,
+        std::shared_ptr<etl::LoadBalancerInterface> const& balancer,
         CountersType& counters,
         std::shared_ptr<HandlerProviderType const> const& handlerProvider
     )
@@ -55,7 +36,7 @@ public:
     {
     }
 
-    bool
+    [[nodiscard]] bool
     shouldForward(web::Context const& ctx) const
     {
         auto const& request = ctx.params;
@@ -75,14 +56,14 @@ public:
         if (isForcedForward(ctx))
             return true;
 
-        auto const checkAccountInfoForward = [&]() {
-            return ctx.method == "account_info" and request.contains("queue") and request.at("queue").is_bool() and
-                request.at("queue").as_bool();
+        auto const checkAccountInfoForward = [&] {
+            return ctx.method == "account_info" and request.contains("queue") and
+                request.at("queue").is_bool() and request.at("queue").as_bool();
         };
 
-        auto const checkLedgerForward = [&]() {
-            return ctx.method == "ledger" and request.contains("queue") and request.at("queue").is_bool() and
-                request.at("queue").as_bool();
+        auto const checkLedgerForward = [&] {
+            return ctx.method == "ledger" and request.contains("queue") and
+                request.at("queue").is_bool() and request.at("queue").as_bool();
         };
 
         return static_cast<bool>(checkAccountInfoForward() or checkLedgerForward());
@@ -94,17 +75,17 @@ public:
         auto toForward = ctx.params;
         toForward["command"] = ctx.method;
 
-        auto res = balancer_->forwardToRippled(toForward, ctx.clientIp, ctx.isAdmin, ctx.yield);
+        auto res = balancer_->forwardToXrpld(toForward, ctx.clientIp, ctx.isAdmin, ctx.yield);
         if (not res) {
             notifyFailedToForward(ctx.method);
-            return Result{Status{RippledError::rpcFORBIDDEN}};  // not used by validation, just for building pass
+            return Result{Status{CombinedError{res.error()}}};
         }
 
         notifyForwarded(ctx.method);
         return Result{std::move(res).value()};
     }
 
-    bool
+    [[nodiscard]] bool
     isProxied(std::string const& method) const
     {
         return RPCCenter::isForwarded(method);
@@ -125,18 +106,18 @@ private:
             counters_.get().rpcFailedToForward(method);
     }
 
-    bool
+    [[nodiscard]] bool
     validHandler(std::string const& method) const
     {
         return handlerProvider_->contains(method) || isProxied(method);
     }
 
-    bool
+    [[nodiscard]] bool
     isForcedForward(web::Context const& ctx) const
     {
-        static constexpr auto kFORCE_FORWARD = "force_forward";
-        return ctx.isAdmin and ctx.params.contains(kFORCE_FORWARD) and ctx.params.at(kFORCE_FORWARD).is_bool() and
-            ctx.params.at(kFORCE_FORWARD).as_bool();
+        static constexpr auto kForceForward = "force_forward";
+        return ctx.isAdmin and ctx.params.contains(kForceForward) and
+            ctx.params.at(kForceForward).is_bool() and ctx.params.at(kForceForward).as_bool();
     }
 };
 

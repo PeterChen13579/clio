@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/LedgerCacheInterface.hpp"
@@ -27,7 +8,7 @@
 #include "migration/cassandra/CassandraMigrationBackend.hpp"
 
 #include <boost/asio/spawn.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <xrpl/basics/base_uint.h>
 
 #include <cstdint>
@@ -39,9 +20,10 @@
 #include <vector>
 
 /**
- * @brief Test backend for Cassandra migration. The class is mainly to provide an example of how to add the needed
- * backend for the migrator. It is used in integration tests to provide the backend for the example migrators. In
- * production, the backend code should be added to CassandraMigrationBackend directly.
+ * @brief Test backend for Cassandra migration. The class is mainly to provide an example of how to
+ * add the needed backend for the migrator. It is used in integration tests to provide the backend
+ * for the example migrators. In production, the backend code should be added to
+ * CassandraMigrationBackend directly.
  */
 class CassandraMigrationTestBackend : public migration::cassandra::CassandraMigrationBackend {
     data::cassandra::SettingsProvider settingsProvider_;
@@ -53,7 +35,10 @@ public:
      * @param settingsProvider The settings provider for the Cassandra backend
      * @param cache The ledger cache to use
      */
-    CassandraMigrationTestBackend(data::cassandra::SettingsProvider settingsProvider, data::LedgerCacheInterface& cache)
+    CassandraMigrationTestBackend(
+        data::cassandra::SettingsProvider settingsProvider,
+        data::LedgerCacheInterface& cache
+    )
         : migration::cassandra::CassandraMigrationBackend(settingsProvider, cache)
         , settingsProvider_(std::move(settingsProvider))
 
@@ -63,8 +48,8 @@ public:
     }
 
     /**
-     * @brief Write a transaction hash and its transaction type to the tx_index_example table. It's used by
-     * ExampleTransactionsMigrator.
+     * @brief Write a transaction hash and its transaction type to the tx_index_example table. It's
+     * used by ExampleTransactionsMigrator.
      *
      * @param hash The transaction hash
      * @param txType The transaction type
@@ -72,22 +57,24 @@ public:
     void
     writeTxIndexExample(std::string const& hash, std::string const& txType)
     {
-        static auto kINSERT_TX_INDEX_EXAMPLE = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kInsertTxIndexExample = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 INSERT INTO {}
                        (hash, tx_type)
                 VALUES (?, ?)
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
+                )
+            );
         }();
-        executor_.writeSync(kINSERT_TX_INDEX_EXAMPLE.bind(hash, data::cassandra::Text(txType)));
+        executor_.writeSync(kInsertTxIndexExample.bind(hash, data::cassandra::Text(txType)));
     }
 
     /**
-     * @brief Fetch the transaction type via transaction hash from the tx_index_example table. It's used by
-     * ExampleTransactionsMigrator validation.
+     * @brief Fetch the transaction type via transaction hash from the tx_index_example table. It's
+     * used by ExampleTransactionsMigrator validation.
      *
      * @param hash The transaction hash
      * @param ctx The boost asio context
@@ -96,15 +83,17 @@ public:
     std::optional<std::string>
     fetchTxTypeViaID(std::string const& hash, boost::asio::yield_context ctx)
     {
-        static auto kFETCH_TX_TYPE = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kFetchTxType = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 SELECT tx_type FROM {} WHERE hash = ?
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
+                )
+            );
         }();
-        auto const res = executor_.read(ctx, kFETCH_TX_TYPE.bind(hash));
+        auto const res = executor_.read(ctx, kFetchTxType.bind(hash));
         if (not res) {
             return std::nullopt;
         }
@@ -121,7 +110,8 @@ public:
     }
 
     /**
-     * @brief Fetch the transaction index table size. It's used by ExampleTransactionsMigrator validation.
+     * @brief Fetch the transaction index table size. It's used by ExampleTransactionsMigrator
+     * validation.
      *
      * @param ctx The boost asio context
      * @return The size of the transaction index table if found, otherwise std::nullopt
@@ -129,18 +119,20 @@ public:
     std::optional<std::uint64_t>
     fetchTxIndexTableSize(boost::asio::yield_context ctx)
     {
-        static auto kINSERT_TX_INDEX_EXAMPLE = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kInsertTxIndexExample = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 SELECT COUNT(*) FROM {}
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
+                )
+            );
         }();
 
         // This function will be called after table being dropped, catch the exception
         try {
-            auto const res = executor_.read(ctx, kINSERT_TX_INDEX_EXAMPLE);
+            auto const res = executor_.read(ctx, kInsertTxIndexExample);
             if (not res) {
                 return std::nullopt;
             }
@@ -160,7 +152,8 @@ public:
     }
 
     /**
-     *@brief Write the ledger account hash to the ledger_example table. It's used by ExampleLedgerMigrator.
+     *@brief Write the ledger account hash to the ledger_example table. It's used by
+     * ExampleLedgerMigrator.
      *
      * @param sequence The ledger sequence
      * @param accountHash The account hash
@@ -168,17 +161,19 @@ public:
     void
     writeLedgerAccountHash(std::uint64_t sequence, std::string const& accountHash)
     {
-        static auto kINSERT_LEDGER_EXAMPLE = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kInsertLedgerExample = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 INSERT INTO {}
                        (sequence, account_hash)
                 VALUES (?, ?)
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
+                )
+            );
         }();
-        executor_.writeSync(kINSERT_LEDGER_EXAMPLE.bind(sequence, accountHash));
+        executor_.writeSync(kInsertLedgerExample.bind(sequence, accountHash));
     }
 
     /**
@@ -189,18 +184,20 @@ public:
      * @param ctx The boost asio context
      * @return The account hash if found, otherwise std::nullopt
      */
-    std::optional<ripple::uint256>
+    std::optional<xrpl::uint256>
     fetchAccountHashViaSequence(std::uint64_t sequence, boost::asio::yield_context ctx)
     {
-        static auto kFETCH_ACCOUNT_HASH = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kFetchAccountHash = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 SELECT account_hash FROM {} WHERE sequence = ?
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
+                )
+            );
         }();
-        auto const res = executor_.read(ctx, kFETCH_ACCOUNT_HASH.bind(sequence));
+        auto const res = executor_.read(ctx, kFetchAccountHash.bind(sequence));
         if (not res) {
             return std::nullopt;
         }
@@ -210,7 +207,7 @@ public:
             return std::nullopt;
         }
 
-        for (auto const& [accountHash] : data::cassandra::extract<ripple::uint256>(result)) {
+        for (auto const& [accountHash] : data::cassandra::extract<xrpl::uint256>(result)) {
             return accountHash;
         }
         return std::nullopt;
@@ -225,18 +222,20 @@ public:
     std::optional<std::uint64_t>
     fetchLedgerTableSize(boost::asio::yield_context ctx)
     {
-        static auto kINSERT_LEDGER_EXAMPLE = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kInsertLedgerExample = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 SELECT COUNT(*) FROM {}
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
+                )
+            );
         }();
 
         // This function will be called after table being dropped, catch the exception
         try {
-            auto const res = executor_.read(ctx, kINSERT_LEDGER_EXAMPLE);
+            auto const res = executor_.read(ctx, kInsertLedgerExample);
             if (not res) {
                 return std::nullopt;
             }
@@ -263,12 +262,14 @@ public:
     auto
     dropDiffTable()
     {
-        return handle_.execute(fmt::format(
-            R"(
+        return handle_.execute(
+            fmt::format(
+                R"(
             DROP TABLE IF EXISTS {}
             )",
-            data::cassandra::qualifiedTableName(settingsProvider_, "diff")
-        ));
+                data::cassandra::qualifiedTableName(settingsProvider_, "diff")
+            )
+        );
     }
 
     /**
@@ -280,18 +281,20 @@ public:
     std::optional<std::uint64_t>
     fetchDiffTableSize(boost::asio::yield_context ctx)
     {
-        static auto kCOUNT_DIFF = [this]() {
-            return handle_.prepare(fmt::format(
-                R"(
+        static auto const kCountDiff = [this] {
+            return handle_.prepare(
+                fmt::format(
+                    R"(
                 SELECT COUNT(*) FROM {}
                 )",
-                data::cassandra::qualifiedTableName(settingsProvider_, "diff")
-            ));
+                    data::cassandra::qualifiedTableName(settingsProvider_, "diff")
+                )
+            );
         }();
 
         // This function will be called after table being dropped, catch the exception
         try {
-            auto const res = executor_.read(ctx, kCOUNT_DIFF);
+            auto const res = executor_.read(ctx, kCountDiff);
             if (not res) {
                 return std::nullopt;
             }
@@ -316,8 +319,9 @@ private:
     {
         std::vector<data::cassandra::Statement> statements;
 
-        statements.emplace_back(fmt::format(
-            R"(
+        statements.emplace_back(
+            fmt::format(
+                R"(
             CREATE TABLE IF NOT EXISTS {}
                    (
                         hash blob,
@@ -325,11 +329,13 @@ private:
                      PRIMARY KEY (hash)
                    )
             )",
-            data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
-        ));
+                data::cassandra::qualifiedTableName(settingsProvider_, "tx_index_example")
+            )
+        );
 
-        statements.emplace_back(fmt::format(
-            R"(
+        statements.emplace_back(
+            fmt::format(
+                R"(
             CREATE TABLE IF NOT EXISTS {}
                    (
                         sequence bigint,
@@ -337,8 +343,9 @@ private:
                          PRIMARY KEY (sequence)
                    )
             )",
-            data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
-        ));
+                data::cassandra::qualifiedTableName(settingsProvider_, "ledger_example")
+            )
+        );
         return statements;
     }
 };

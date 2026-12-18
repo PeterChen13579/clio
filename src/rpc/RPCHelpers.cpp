@@ -1,41 +1,20 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/RPCHelpers.hpp"
 
 #include "data/AmendmentCenter.hpp"
 #include "data/AmendmentCenterInterface.hpp"
 #include "data/BackendInterface.hpp"
 #include "data/Types.hpp"
-#include "rpc/Errors.hpp"
 #include "rpc/JS.hpp"
 #include "rpc/common/Types.hpp"
 #include "util/AccountUtils.hpp"
 #include "util/Assert.hpp"
+#include "util/JsonUtils.hpp"
 #include "util/Profiler.hpp"
 #include "util/log/Logger.hpp"
 #include "web/Context.hpp"
 
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/asio/spawn.hpp>
-#include <boost/format/format_fwd.hpp>
-#include <boost/format/free_funcs.hpp>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
@@ -45,43 +24,47 @@
 #include <boost/json/value_to.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/lexical_cast/bad_lexical_cast.hpp>
-#include <fmt/core.h>
-#include <ripple/basics/Slice.h>
-#include <ripple/basics/StringUtilities.h>
-#include <ripple/basics/base_uint.h>
-#include <ripple/basics/chrono.h>
-#include <ripple/basics/strHex.h>
-#include <ripple/beast/utility/Zero.h>
-#include <ripple/json/json_value.h>
-#include <ripple/protocol/AccountID.h>
-#include <ripple/protocol/Book.h>
-#include <ripple/protocol/ErrorCodes.h>
-#include <ripple/protocol/Indexes.h>
-#include <ripple/protocol/Issue.h>
-#include <ripple/protocol/Keylet.h>
-#include <ripple/protocol/LedgerFormats.h>
-#include <ripple/protocol/LedgerHeader.h>
-#include <ripple/protocol/NFTSyntheticSerializer.h>
-#include <ripple/protocol/PublicKey.h>
-#include <ripple/protocol/Rate.h>
-#include <ripple/protocol/SField.h>
-#include <ripple/protocol/STAmount.h>
-#include <ripple/protocol/STBase.h>
-#include <ripple/protocol/STLedgerEntry.h>
-#include <ripple/protocol/STObject.h>
-#include <ripple/protocol/STTx.h>
-#include <ripple/protocol/Seed.h>
-#include <ripple/protocol/Serializer.h>
-#include <ripple/protocol/TER.h>
-#include <ripple/protocol/TxFormats.h>
-#include <ripple/protocol/TxMeta.h>
-#include <ripple/protocol/UintTypes.h>
-#include <ripple/protocol/XRPAmount.h>
-#include <ripple/protocol/jss.h>
-#include <ripple/protocol/nftPageMask.h>
-#include <ripple/protocol/tokens.h>
+#include <fmt/format.h>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/Ledger.hpp>
+#include <xrpl/basics/Slice.h>
+#include <xrpl/basics/StringUtilities.h>
+#include <xrpl/basics/base_uint.h>
+#include <xrpl/basics/chrono.h>
+#include <xrpl/basics/strHex.h>
+#include <xrpl/beast/utility/Zero.h>
 #include <xrpl/json/json_reader.h>
 #include <xrpl/json/json_value.h>
+#include <xrpl/protocol/AccountID.h>
+#include <xrpl/protocol/Book.h>
+#include <xrpl/protocol/ErrorCodes.h>
+#include <xrpl/protocol/Indexes.h>
+#include <xrpl/protocol/Issue.h>
+#include <xrpl/protocol/Keylet.h>
+#include <xrpl/protocol/LedgerFormats.h>
+#include <xrpl/protocol/LedgerHeader.h>
+#include <xrpl/protocol/MPTIssue.h>
+#include <xrpl/protocol/NFTokenID.h>
+#include <xrpl/protocol/NFTokenOfferID.h>
+#include <xrpl/protocol/Protocol.h>
+#include <xrpl/protocol/PublicKey.h>
+#include <xrpl/protocol/Rate.h>
+#include <xrpl/protocol/SField.h>
+#include <xrpl/protocol/STAmount.h>
+#include <xrpl/protocol/STBase.h>
+#include <xrpl/protocol/STLedgerEntry.h>
+#include <xrpl/protocol/STObject.h>
+#include <xrpl/protocol/STTx.h>
+#include <xrpl/protocol/Seed.h>
+#include <xrpl/protocol/Serializer.h>
+#include <xrpl/protocol/TER.h>
+#include <xrpl/protocol/TxFormats.h>
+#include <xrpl/protocol/TxMeta.h>
+#include <xrpl/protocol/UintTypes.h>
+#include <xrpl/protocol/XRPAmount.h>
+#include <xrpl/protocol/jss.h>
+#include <xrpl/protocol/nftPageMask.h>
+#include <xrpl/protocol/tokens.h>
 
 #include <algorithm>
 #include <array>
@@ -102,17 +85,12 @@
 #include <utility>
 #include <vector>
 
-// local to compilation unit loggers
-namespace {
-util::Logger gLog{"RPC"};
-}  // namespace
-
 namespace rpc {
 
 std::optional<AccountCursor>
 parseAccountCursor(std::optional<std::string> jsonCursor)
 {
-    ripple::uint256 cursorIndex = beast::zero;
+    xrpl::uint256 cursorIndex = beast::kZero;
     std::uint64_t startHint = 0;
 
     if (!jsonCursor)
@@ -140,17 +118,17 @@ parseAccountCursor(std::optional<std::string> jsonCursor)
     return AccountCursor({.index = cursorIndex, .hint = startHint});
 }
 
-std::optional<ripple::STAmount>
+std::optional<xrpl::STAmount>
 getDeliveredAmount(
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta,
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta,
     std::uint32_t const ledgerSequence,
     uint32_t date
 )
 {
-    if (meta->hasDeliveredAmount())
-        return meta->getDeliveredAmount();
-    if (txn->isFieldPresent(ripple::sfAmount)) {
+    if (auto const delivered = meta->getDeliveredAmount(); delivered.has_value())
+        return delivered;
+    if (txn->isFieldPresent(xrpl::sfAmount)) {
         // Ledger 4594095 is the first ledger in which the DeliveredAmount field
         // was present when a partial payment was made and its absence indicates
         // that the amount delivered is listed in the Amount field.
@@ -159,10 +137,10 @@ getDeliveredAmount(
         // then its absence indicates that the amount delivered is listed in the
         // Amount field. DeliveredAmount went live January 24, 2014.
         // 446000000 is in Feb 2014, well after DeliveredAmount went live
-        static constexpr std::uint32_t kFIRST_LEDGER_WITH_DELIVERED_AMOUNT = 4594095;
-        static constexpr std::uint32_t kDELIVERED_AMOUNT_LIVE_DATE = 446000000;
-        if (ledgerSequence >= kFIRST_LEDGER_WITH_DELIVERED_AMOUNT || date > kDELIVERED_AMOUNT_LIVE_DATE) {
-            return txn->getFieldAmount(ripple::sfAmount);
+        static constexpr std::uint32_t kFirstLedgerWithDeliveredAmount = 4594095;
+        static constexpr std::uint32_t kDeliveredAmountLiveDate = 446000000;
+        if (ledgerSequence >= kFirstLedgerWithDeliveredAmount || date > kDeliveredAmountLiveDate) {
+            return txn->getFieldAmount(xrpl::sfAmount);
         }
     }
     return {};
@@ -170,54 +148,54 @@ getDeliveredAmount(
 
 bool
 canHaveDeliveredAmount(
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta
 )
 {
-    ripple::TxType const tt{txn->getTxnType()};
-    if (tt != ripple::ttPAYMENT && tt != ripple::ttCHECK_CASH && tt != ripple::ttACCOUNT_DELETE)
+    xrpl::TxType const tt{txn->getTxnType()};
+    if (tt != xrpl::ttPAYMENT && tt != xrpl::ttCHECK_CASH && tt != xrpl::ttACCOUNT_DELETE)
         return false;
 
-    if (meta->getResultTER() != ripple::tesSUCCESS)
-        return false;
-
-    return true;
+    return meta->getResultTER() == xrpl::tesSUCCESS;
 }
 
-std::optional<ripple::AccountID>
+std::optional<xrpl::AccountID>
 accountFromStringStrict(std::string const& account)
 {
-    auto blob = ripple::strUnHex(account);
+    auto blob = xrpl::strUnHex(account);
 
-    std::optional<ripple::PublicKey> publicKey = {};
-    if (blob && ripple::publicKeyType(ripple::makeSlice(*blob))) {
-        publicKey = ripple::PublicKey(ripple::Slice{blob->data(), blob->size()});
+    std::optional<xrpl::PublicKey> publicKey = {};
+    if (blob && xrpl::publicKeyType(xrpl::makeSlice(*blob))) {
+        publicKey = xrpl::PublicKey(xrpl::makeSlice(*blob));
     } else {
-        publicKey = util::parseBase58Wrapper<ripple::PublicKey>(ripple::TokenType::AccountPublic, account);
+        publicKey =
+            util::parseBase58Wrapper<xrpl::PublicKey>(xrpl::TokenType::AccountPublic, account);
     }
 
-    std::optional<ripple::AccountID> result;
+    std::optional<xrpl::AccountID> result;
     if (publicKey) {
-        result = ripple::calcAccountID(*publicKey);
+        result = xrpl::calcAccountID(*publicKey);
     } else {
-        result = util::parseBase58Wrapper<ripple::AccountID>(account);
+        result = util::parseBase58Wrapper<xrpl::AccountID>(account);
     }
 
     return result;
 }
 
-std::pair<std::shared_ptr<ripple::STTx const>, std::shared_ptr<ripple::STObject const>>
+std::pair<std::shared_ptr<xrpl::STTx const>, std::shared_ptr<xrpl::STObject const>>
 deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs)
 {
+    static util::Logger const log{"RPC"};  // NOLINT(readability-identifier-naming)
+
     try {
-        std::pair<std::shared_ptr<ripple::STTx const>, std::shared_ptr<ripple::STObject const>> result;
+        std::pair<std::shared_ptr<xrpl::STTx const>, std::shared_ptr<xrpl::STObject const>> result;
         {
-            ripple::SerialIter s{blobs.transaction.data(), blobs.transaction.size()};
-            result.first = std::make_shared<ripple::STTx const>(s);
+            xrpl::SerialIter s{blobs.transaction.data(), blobs.transaction.size()};
+            result.first = std::make_shared<xrpl::STTx const>(s);
         }
         {
-            ripple::SerialIter s{blobs.metadata.data(), blobs.metadata.size()};
-            result.second = std::make_shared<ripple::STObject const>(s, ripple::sfMetadata);
+            xrpl::SerialIter s{blobs.metadata.data(), blobs.metadata.size()};
+            result.second = std::make_shared<xrpl::STObject const>(s, xrpl::sfMetadata);
         }
         return result;
     } catch (std::exception const& e) {
@@ -225,27 +203,30 @@ deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs)
         std::stringstream meta;
         std::ranges::copy(blobs.transaction, std::ostream_iterator<unsigned char>(txn));
         std::ranges::copy(blobs.metadata, std::ostream_iterator<unsigned char>(meta));
-        LOG(gLog.error()) << "Failed to deserialize transaction. txn = " << txn.str() << " - meta = " << meta.str()
-                          << " txn length = " << std::to_string(blobs.transaction.size())
-                          << " meta length = " << std::to_string(blobs.metadata.size());
+        LOG(log.error()) << "Failed to deserialize transaction. txn = " << txn.str()
+                         << " - meta = " << meta.str()
+                         << " txn length = " << std::to_string(blobs.transaction.size())
+                         << " meta length = " << std::to_string(blobs.metadata.size());
         throw e;
     }
 }
 
-std::pair<std::shared_ptr<ripple::STTx const>, std::shared_ptr<ripple::TxMeta const>>
+std::pair<std::shared_ptr<xrpl::STTx const>, std::shared_ptr<xrpl::TxMeta const>>
 deserializeTxPlusMeta(data::TransactionAndMetadata const& blobs, std::uint32_t seq)
 {
     auto [tx, meta] = deserializeTxPlusMeta(blobs);
 
-    std::shared_ptr<ripple::TxMeta> const m = std::make_shared<ripple::TxMeta>(tx->getTransactionID(), seq, *meta);
+    std::shared_ptr<xrpl::TxMeta> const m =
+        std::make_shared<xrpl::TxMeta>(tx->getTransactionID(), seq, *meta);
 
     return {tx, m};
 }
 
 boost::json::object
-toJson(ripple::STBase const& obj)
+toJson(xrpl::STBase const& obj)
 {
-    boost::json::value value = boost::json::parse(obj.getJson(ripple::JsonOptions::none).toStyledString());
+    boost::json::value value =
+        boost::json::parse(obj.getJson(xrpl::JsonOptions::Values::None).toStyledString());
 
     return value.as_object();
 }
@@ -255,19 +236,20 @@ toExpandedJson(
     data::TransactionAndMetadata const& blobs,
     std::uint32_t const apiVersion,
     NFTokenjson nftEnabled,
-    std::optional<uint16_t> networkId
+    std::optional<uint32_t> networkId
 )
 {
     auto [txn, meta] = deserializeTxPlusMeta(blobs, blobs.ledgerSequence);
-    auto txnJson = toJson(*txn);
-    auto metaJson = toJson(*meta);
+    auto txnJson = rpc::toJson(*txn);
+    auto metaJson = rpc::toJson(*meta);
     insertDeliveredAmount(metaJson, txn, meta, blobs.date);
     insertDeliverMaxAlias(txnJson, apiVersion);
-    insertMPTIssuanceID(metaJson, txn, meta);
+    insertMPTIssuanceID(txnJson, txn, metaJson, meta);
 
     if (nftEnabled == NFTokenjson::ENABLE) {
-        Json::Value nftJson;
-        ripple::RPC::insertNFTSyntheticInJson(nftJson, txn, *meta);
+        json::Value nftJson;
+        xrpl::insertNFTokenID(nftJson[xrpl::jss::meta], txn, *meta);
+        xrpl::insertNFTokenOfferID(nftJson[xrpl::jss::meta], txn, *meta);
         // if there is no nft fields, the nftJson will be {"meta":null}
         auto const nftBoostJson = toBoostJson(nftJson).as_object();
         if (nftBoostJson.contains(JS(meta)) and nftBoostJson.at(JS(meta)).is_object()) {
@@ -287,18 +269,18 @@ toExpandedJson(
 }
 
 std::optional<std::string>
-encodeCTID(uint32_t ledgerSeq, uint16_t txnIndex, uint16_t networkId) noexcept
+encodeCTID(uint32_t ledgerSeq, uint16_t txnIndex, uint32_t networkId) noexcept
 {
-    static constexpr uint32_t kMAX_LEDGER_SEQ = 0x0FFF'FFFF;
-    static constexpr uint32_t kMAX_TXN_INDEX = 0xFFFF;
-    static constexpr uint32_t kMAX_NETWORK_ID = 0xFFFF;
+    static constexpr uint32_t kMaxLedgerSeq = 0x0FFF'FFFF;
+    static constexpr uint32_t kMaxTxnIndex = 0xFFFF;
+    static constexpr uint32_t kMaxNetworkId = 0xFFFF;
 
-    if (ledgerSeq > kMAX_LEDGER_SEQ || txnIndex > kMAX_TXN_INDEX || networkId > kMAX_NETWORK_ID)
+    if (ledgerSeq > kMaxLedgerSeq || txnIndex > kMaxTxnIndex || networkId > kMaxNetworkId)
         return {};
 
-    static constexpr uint64_t kCTID_PREFIX = 0xC000'0000;
-    uint64_t const ctidValue =
-        ((kCTID_PREFIX + static_cast<uint64_t>(ledgerSeq)) << 32) + (static_cast<uint64_t>(txnIndex) << 16) + networkId;
+    static constexpr uint64_t kCtidPrefix = 0xC000'0000;
+    uint64_t const ctidValue = ((kCtidPrefix + static_cast<uint64_t>(ledgerSeq)) << 32) +
+        (static_cast<uint64_t>(txnIndex) << 16) + networkId;
 
     return {fmt::format("{:016X}", ctidValue)};
 }
@@ -306,14 +288,15 @@ encodeCTID(uint32_t ledgerSeq, uint16_t txnIndex, uint16_t networkId) noexcept
 bool
 insertDeliveredAmount(
     boost::json::object& metaJson,
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta,
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta,
     uint32_t date
 )
 {
     if (canHaveDeliveredAmount(txn, meta)) {
         if (auto amt = getDeliveredAmount(txn, meta, meta->getLgrSeq(), date)) {
-            metaJson["delivered_amount"] = toBoostJson(amt->getJson(ripple::JsonOptions::include_date));
+            metaJson["delivered_amount"] =
+                toBoostJson(amt->getJson(xrpl::JsonOptions::Values::IncludeDate));
         } else {
             metaJson["delivered_amount"] = "unavailable";
         }
@@ -328,18 +311,18 @@ insertDeliveredAmount(
  * @param meta The metadata
  * @return The mpt_issuance_id or std::nullopt if not available
  */
-static std::optional<ripple::uint192>
-getMPTIssuanceID(std::shared_ptr<ripple::TxMeta const> const& meta)
+static std::optional<xrpl::uint192>
+getMPTIssuanceID(std::shared_ptr<xrpl::TxMeta const> const& meta)
 {
-    ripple::TxMeta const& transactionMeta = *meta;
+    xrpl::TxMeta const& transactionMeta = *meta;
 
-    for (ripple::STObject const& node : transactionMeta.getNodes()) {
-        if (node.getFieldU16(ripple::sfLedgerEntryType) != ripple::ltMPTOKEN_ISSUANCE ||
-            node.getFName() != ripple::sfCreatedNode)
+    for (xrpl::STObject const& node : transactionMeta.getNodes()) {
+        if (node.getFieldU16(xrpl::sfLedgerEntryType) != xrpl::ltMPTOKEN_ISSUANCE ||
+            node.getFName() != xrpl::sfCreatedNode)
             continue;
 
-        auto const& mptNode = node.peekAtField(ripple::sfNewFields).downcast<ripple::STObject>();
-        return ripple::makeMptID(mptNode[ripple::sfSequence], mptNode[ripple::sfIssuer]);
+        auto const& mptNode = node.peekAtField(xrpl::sfNewFields).downcast<xrpl::STObject>();
+        return xrpl::makeMptID(mptNode[xrpl::sfSequence], mptNode[xrpl::sfIssuer]);
     }
 
     return {};
@@ -348,39 +331,48 @@ getMPTIssuanceID(std::shared_ptr<ripple::TxMeta const> const& meta)
 /**
  * @brief Check if transaction has a new MPToken created
  *
- * @param txn The transaction
- * @param meta The metadata
+ * @param txn The transaction object
+ * @param meta The metadata object
  * @return true if the transaction can have a mpt_issuance_id
  */
 static bool
-canHaveMPTIssuanceID(std::shared_ptr<ripple::STTx const> const& txn, std::shared_ptr<ripple::TxMeta const> const& meta)
+canHaveMPTIssuanceID(
+    std::shared_ptr<xrpl::STTx const> const& txn,
+    std::shared_ptr<xrpl::TxMeta const> const& meta
+)
 {
-    if (txn->getTxnType() != ripple::ttMPTOKEN_ISSUANCE_CREATE)
+    if (txn->getTxnType() != xrpl::ttMPTOKEN_ISSUANCE_CREATE)
         return false;
 
-    if (meta->getResultTER() != ripple::tesSUCCESS)
-        return false;
-
-    return true;
+    return (meta->getResultTER() == xrpl::tesSUCCESS);
 }
 
 bool
 insertMPTIssuanceID(
+    boost::json::object& txnJson,
+    std::shared_ptr<xrpl::STTx const> const& txn,
     boost::json::object& metaJson,
-    std::shared_ptr<ripple::STTx const> const& txn,
-    std::shared_ptr<ripple::TxMeta const> const& meta
+    std::shared_ptr<xrpl::TxMeta const> const& meta
 )
 {
     if (!canHaveMPTIssuanceID(txn, meta))
         return false;
 
-    if (auto const id = getMPTIssuanceID(meta)) {
-        metaJson[JS(mpt_issuance_id)] = ripple::to_string(*id);
-        return true;
+    auto const id = getMPTIssuanceID(meta);
+    ASSERT(id.has_value(), "MPTIssuanceID must have value");
+    if (!id)
+        return false;
+
+    // For mpttokenissuance create, add mpt_issuance_id to metajson
+    // Otherwise, add it to txn json
+    if (txnJson.contains(JS(TransactionType)) && txnJson.at(JS(TransactionType)).is_string() and
+        txnJson.at(JS(TransactionType)).as_string() == JS(MPTokenIssuanceCreate)) {
+        metaJson[JS(mpt_issuance_id)] = xrpl::to_string(*id);
+    } else {
+        txnJson[JS(mpt_issuance_id)] = xrpl::to_string(*id);
     }
 
-    assert(false);
-    return false;
+    return true;
 }
 
 void
@@ -395,15 +387,16 @@ insertDeliverMaxAlias(boost::json::object& txJson, std::uint32_t const apiVersio
 }
 
 boost::json::object
-toJson(ripple::TxMeta const& meta)
+toJson(xrpl::TxMeta const& meta)
 {
-    boost::json::value value = boost::json::parse(meta.getJson(ripple::JsonOptions::none).toStyledString());
+    boost::json::value value =
+        boost::json::parse(meta.getJson(xrpl::JsonOptions::Values::None).toStyledString());
 
     return value.as_object();
 }
 
 boost::json::value
-toBoostJson(Json::Value const& value)
+toBoostJson(json::Value const& value)
 {
     boost::json::value boostValue = boost::json::parse(value.toStyledString());
 
@@ -411,38 +404,40 @@ toBoostJson(Json::Value const& value)
 }
 
 boost::json::object
-toJson(ripple::SLE const& sle)
+toJson(xrpl::SLE const& sle)
 {
-    boost::json::value value = boost::json::parse(sle.getJson(ripple::JsonOptions::none).toStyledString());
-    if (sle.getType() == ripple::ltACCOUNT_ROOT) {
-        if (sle.isFieldPresent(ripple::sfEmailHash)) {
-            auto const& hash = sle.getFieldH128(ripple::sfEmailHash);
+    boost::json::value value =
+        boost::json::parse(sle.getJson(xrpl::JsonOptions::Values::None).toStyledString());
+    if (sle.getType() == xrpl::ltACCOUNT_ROOT) {
+        if (sle.isFieldPresent(xrpl::sfEmailHash)) {
+            auto const& hash = sle.getFieldH128(xrpl::sfEmailHash);
             std::string md5 = strHex(hash);
             boost::algorithm::to_lower(md5);
-            value.as_object()["urlgravatar"] = str(boost::format("http://www.gravatar.com/avatar/%s") % md5);
+            value.as_object()["urlgravatar"] =
+                fmt::format("https://www.gravatar.com/avatar/{}", md5);
         }
     }
     return value.as_object();
 }
 
 boost::json::object
-toJson(ripple::LedgerHeader const& lgrInfo, bool const binary, std::uint32_t const apiVersion)
+toJson(xrpl::LedgerHeader const& lgrInfo, bool const binary, std::uint32_t const apiVersion)
 {
     boost::json::object header;
     if (binary) {
-        header[JS(ledger_data)] = ripple::strHex(ledgerHeaderToBlob(lgrInfo));
+        header[JS(ledger_data)] = xrpl::strHex(ledgerHeaderToBlob(lgrInfo));
     } else {
-        header[JS(account_hash)] = ripple::strHex(lgrInfo.accountHash);
+        header[JS(account_hash)] = xrpl::strHex(lgrInfo.accountHash);
         header[JS(close_flags)] = lgrInfo.closeFlags;
         header[JS(close_time)] = lgrInfo.closeTime.time_since_epoch().count();
-        header[JS(close_time_human)] = ripple::to_string(lgrInfo.closeTime);
+        header[JS(close_time_human)] = xrpl::to_string(lgrInfo.closeTime);
         header[JS(close_time_resolution)] = lgrInfo.closeTimeResolution.count();
-        header[JS(close_time_iso)] = ripple::to_string_iso(lgrInfo.closeTime);
-        header[JS(ledger_hash)] = ripple::strHex(lgrInfo.hash);
+        header[JS(close_time_iso)] = xrpl::toStringIso(lgrInfo.closeTime);
+        header[JS(ledger_hash)] = xrpl::strHex(lgrInfo.hash);
         header[JS(parent_close_time)] = lgrInfo.parentCloseTime.time_since_epoch().count();
-        header[JS(parent_hash)] = ripple::strHex(lgrInfo.parentHash);
-        header[JS(total_coins)] = ripple::to_string(lgrInfo.drops);
-        header[JS(transaction_hash)] = ripple::strHex(lgrInfo.txHash);
+        header[JS(parent_hash)] = xrpl::strHex(lgrInfo.parentHash);
+        header[JS(total_coins)] = xrpl::to_string(lgrInfo.drops);
+        header[JS(transaction_hash)] = xrpl::strHex(lgrInfo.txHash);
 
         if (apiVersion < 2u) {
             header[JS(ledger_index)] = std::to_string(lgrInfo.seq);
@@ -467,28 +462,33 @@ parseStringAsUInt(std::string const& value)
     return index;
 }
 
-std::expected<ripple::LedgerHeader, Status>
-ledgerHeaderFromRequest(std::shared_ptr<data::BackendInterface const> const& backend, web::Context const& ctx)
+std::expected<xrpl::LedgerHeader, Status>
+ledgerHeaderFromRequest(
+    std::shared_ptr<data::BackendInterface const> const& backend,
+    web::Context const& ctx
+)
 {
-    auto hashValue = ctx.params.contains("ledger_hash") ? ctx.params.at("ledger_hash") : nullptr;
+    auto const hashValue =
+        ctx.params.contains("ledger_hash") ? ctx.params.at("ledger_hash") : nullptr;
 
     if (!hashValue.is_null()) {
         if (!hashValue.is_string())
-            return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "ledgerHashNotString"}};
+            return std::unexpected{Status{XrpldError::RpcInvalidParams, "ledgerHashNotString"}};
 
-        ripple::uint256 ledgerHash;
+        xrpl::uint256 ledgerHash;
         if (!ledgerHash.parseHex(boost::json::value_to<std::string>(hashValue)))
-            return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "ledgerHashMalformed"}};
+            return std::unexpected{Status{XrpldError::RpcInvalidParams, "ledgerHashMalformed"}};
 
         auto lgrInfo = backend->fetchLedgerByHash(ledgerHash, ctx.yield);
 
         if (!lgrInfo || lgrInfo->seq > ctx.range.maxSequence)
-            return std::unexpected{Status{RippledError::rpcLGR_NOT_FOUND, "ledgerNotFound"}};
+            return std::unexpected{Status{XrpldError::RpcLgrNotFound, "ledgerNotFound"}};
 
         return *lgrInfo;
     }
 
-    auto indexValue = ctx.params.contains("ledger_index") ? ctx.params.at("ledger_index") : nullptr;
+    auto const indexValue =
+        ctx.params.contains("ledger_index") ? ctx.params.at("ledger_index") : nullptr;
 
     std::optional<std::uint32_t> ledgerSequence = {};
     if (!indexValue.is_null()) {
@@ -499,26 +499,26 @@ ledgerHeaderFromRequest(std::shared_ptr<data::BackendInterface const> const& bac
             } else {
                 ledgerSequence = parseStringAsUInt(stringIndex);
             }
-        } else if (indexValue.is_int64()) {
-            ledgerSequence = indexValue.as_int64();
+        } else if (indexValue.is_int64() or indexValue.is_uint64()) {
+            ledgerSequence = util::integralValueAs<uint32_t>(indexValue);
         }
     } else {
         ledgerSequence = ctx.range.maxSequence;
     }
 
     if (!ledgerSequence)
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "ledgerIndexMalformed"}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "ledgerIndexMalformed"}};
 
     auto lgrInfo = backend->fetchLedgerBySequence(*ledgerSequence, ctx.yield);
 
     if (!lgrInfo || lgrInfo->seq > ctx.range.maxSequence)
-        return std::unexpected{Status{RippledError::rpcLGR_NOT_FOUND, "ledgerNotFound"}};
+        return std::unexpected{Status{XrpldError::RpcLgrNotFound, "ledgerNotFound"}};
 
     return *lgrInfo;
 }
 
 // extract ledgerHeaderFromRequest's parameter from context
-std::expected<ripple::LedgerHeader, Status>
+std::expected<xrpl::LedgerHeader, Status>
 getLedgerHeaderFromHashOrSeq(
     BackendInterface const& backend,
     boost::asio::yield_context yield,
@@ -527,12 +527,12 @@ getLedgerHeaderFromHashOrSeq(
     uint32_t maxSeq
 )
 {
-    std::optional<ripple::LedgerHeader> lgrInfo;
-    auto const err = std::unexpected{Status{RippledError::rpcLGR_NOT_FOUND, "ledgerNotFound"}};
+    std::optional<xrpl::LedgerHeader> lgrInfo;
+    auto const err = std::unexpected{Status{XrpldError::RpcLgrNotFound, "ledgerNotFound"}};
     if (ledgerHash) {
         // invoke uint256's constructor to parse the hex string , instead of
         // copying buffer
-        ripple::uint256 const ledgerHash256{std::string_view(*ledgerHash)};
+        xrpl::uint256 const ledgerHash256{std::string_view(*ledgerHash)};
         lgrInfo = backend.fetchLedgerByHash(ledgerHash256, yield);
         if (!lgrInfo || lgrInfo->seq > maxSeq)
             return err;
@@ -551,10 +551,51 @@ getLedgerHeaderFromHashOrSeq(
     return *lgrInfo;
 }
 
-std::vector<unsigned char>
-ledgerHeaderToBlob(ripple::LedgerHeader const& info, bool includeHash)
+std::expected<xrpl::LedgerHeader, Status>
+getLedgerHeaderFromLedgerSpecifier(
+    BackendInterface const& backend,
+    boost::asio::yield_context yield,
+    rpc::spec::LedgerSpecifier const& ledger,
+    uint32_t maxSeq
+)
 {
-    ripple::Serializer s;
+    auto const err = std::unexpected{Status{XrpldError::RpcLgrNotFound, "ledgerNotFound"}};
+    auto const resolved = ledger.resolved();
+
+    if (resolved.isHash()) {
+        auto const maybeLgrInfo =
+            backend.fetchLedgerByHash(std::get<xrpl::uint256>(resolved.value), yield);
+        if (not maybeLgrInfo.has_value() or maybeLgrInfo->seq > maxSeq)
+            return err;
+
+        return *maybeLgrInfo;
+    }
+
+    // `current` and `closed` name ledgers Clio does not hold. Forwarding diverts them for the
+    // methods xrpld can answer; Clio-only methods are not forwarded, so they reach here.
+    if (resolved.isShortcut() and
+        std::get<rpc::spec::LedgerShortcut>(resolved.value) !=
+            rpc::spec::LedgerShortcut::Validated) {
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "ledgerIndexMalformed"}};
+    }
+
+    auto const ledgerSequence = resolved.isSequence() ? std::get<uint32_t>(resolved.value) : maxSeq;
+
+    // return without hitting the db
+    if (ledgerSequence > maxSeq)
+        return err;
+
+    auto const maybeLgrInfo = backend.fetchLedgerBySequence(ledgerSequence, yield);
+    if (not maybeLgrInfo.has_value())
+        return err;
+
+    return *maybeLgrInfo;
+}
+
+std::vector<unsigned char>
+ledgerHeaderToBlob(xrpl::LedgerHeader const& info, bool includeHash)
+{
+    xrpl::Serializer s;
     s.add32(info.seq);
     s.add64(info.drops.drops());
     s.addBitString(info.parentHash);
@@ -570,20 +611,20 @@ ledgerHeaderToBlob(ripple::LedgerHeader const& info, bool includeHash)
 }
 
 std::uint64_t
-getStartHint(ripple::SLE const& sle, ripple::AccountID const& accountID)
+getStartHint(xrpl::SLE const& sle, xrpl::AccountID const& accountID)
 {
-    if (sle.getType() == ripple::ltRIPPLE_STATE) {
-        if (sle.getFieldAmount(ripple::sfLowLimit).getIssuer() == accountID) {
-            return sle.getFieldU64(ripple::sfLowNode);
+    if (sle.getType() == xrpl::ltRIPPLE_STATE) {
+        if (sle.getFieldAmount(xrpl::sfLowLimit).getIssuer() == accountID) {
+            return sle.getFieldU64(xrpl::sfLowNode);
         }
-        if (sle.getFieldAmount(ripple::sfHighLimit).getIssuer() == accountID)
-            return sle.getFieldU64(ripple::sfHighNode);
+        if (sle.getFieldAmount(xrpl::sfHighLimit).getIssuer() == accountID)
+            return sle.getFieldU64(xrpl::sfHighNode);
     }
 
-    if (!sle.isFieldPresent(ripple::sfOwnerNode))
+    if (!sle.isFieldPresent(xrpl::sfOwnerNode))
         return 0;
 
-    return sle.getFieldU64(ripple::sfOwnerNode);
+    return sle.getFieldU64(xrpl::sfOwnerNode);
 }
 
 // traverse account's nfts
@@ -593,82 +634,88 @@ std::expected<AccountCursor, Status>
 traverseNFTObjects(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& accountID,
-    ripple::uint256 nextPage,
+    xrpl::AccountID const& accountID,
+    xrpl::uint256 nextPage,
     std::uint32_t limit,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode
+    std::function<void(xrpl::SLE)> atOwnedNode
 )
 {
-    auto const firstNFTPage = ripple::keylet::nftpage_min(accountID);
-    auto const lastNFTPage = ripple::keylet::nftpage_max(accountID);
+    auto const firstNFTPage = xrpl::keylet::nftokenPageMin(accountID);
+    auto const lastNFTPage = xrpl::keylet::nftokenPageMax(accountID);
 
     // check if nextPage is valid
-    if (nextPage != beast::zero and firstNFTPage.key != (nextPage & ~ripple::nft::pageMask))
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Invalid marker."}};
+    if (nextPage != beast::kZero and firstNFTPage.key != (nextPage & ~xrpl::nft::kPageMask))
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "Invalid marker."}};
 
     // no marker, start from the last page
-    ripple::uint256 const currentPage = nextPage == beast::zero ? lastNFTPage.key : nextPage;
+    xrpl::uint256 const currentPage = nextPage == beast::kZero ? lastNFTPage.key : nextPage;
 
     // read the current page
     auto page = backend.fetchLedgerObject(currentPage, sequence, yield);
 
     if (!page) {
-        if (nextPage == beast::zero) {  // no nft objects in lastNFTPage
-            return AccountCursor{.index = beast::zero, .hint = 0};
+        if (nextPage == beast::kZero) {  // no nft objects in lastNFTPage
+            return AccountCursor{.index = beast::kZero, .hint = 0};
         }
         // marker is in the right range, but still invalid
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Invalid marker."}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "Invalid marker."}};
     }
 
     // the object exists and the key is in right range, must be nft page
-    ripple::SLE pageSLE{ripple::SerialIter{page->data(), page->size()}, currentPage};
+    xrpl::SLE pageSLE{xrpl::SerialIter{page->data(), page->size()}, currentPage};
 
     auto count = 0u;
     // traverse the nft page linked list until the start of the list or reach the limit
     while (true) {
-        auto const nftPreviousPage = pageSLE.getFieldH256(ripple::sfPreviousPageMin);
+        auto const nftPreviousPage = pageSLE.getFieldH256(xrpl::sfPreviousPageMin);
         atOwnedNode(std::move(pageSLE));
         count++;
 
-        if (count == limit or nftPreviousPage == beast::zero)
+        if (count == limit or nftPreviousPage == beast::kZero)
             return AccountCursor{.index = nftPreviousPage, .hint = count};
 
         page = backend.fetchLedgerObject(nftPreviousPage, sequence, yield);
-        pageSLE = ripple::SLE{ripple::SerialIter{page->data(), page->size()}, nftPreviousPage};
+        if (!page)
+            break;
+        pageSLE = xrpl::SLE{xrpl::SerialIter{page->data(), page->size()}, nftPreviousPage};
     }
 
-    return AccountCursor{.index = beast::zero, .hint = 0};
+    return AccountCursor{.index = beast::kZero, .hint = 0};
 }
 
 std::expected<AccountCursor, Status>
 traverseOwnedNodes(
     BackendInterface const& backend,
-    ripple::AccountID const& accountID,
+    xrpl::AccountID const& accountID,
     std::uint32_t sequence,
     std::uint32_t limit,
     std::optional<std::string> jsonCursor,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode,
+    std::function<void(xrpl::SLE)> atOwnedNode,
     bool nftIncluded
 )
 {
     auto const maybeCursor = parseAccountCursor(jsonCursor);
 
     if (!maybeCursor)
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Malformed cursor."}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "Malformed cursor."}};
 
     // the format is checked in RPC framework level
     auto [hexCursor, startHint] = *maybeCursor;
 
-    auto const isNftMarkerNonZero = startHint == std::numeric_limits<uint32_t>::max() and hexCursor != beast::zero;
-    auto const isNftMarkerZero = startHint == std::numeric_limits<uint32_t>::max() and hexCursor == beast::zero;
+    auto const isNftMarkerNonZero =
+        startHint == std::numeric_limits<uint32_t>::max() and hexCursor != beast::kZero;
+    auto const isNftMarkerZero =
+        startHint == std::numeric_limits<uint32_t>::max() and hexCursor == beast::kZero;
     // if we need to traverse nft objects and this is the first request -> traverse nft objects
-    // if we need to traverse nft objects and the marker is still in nft page -> traverse nft objects
-    // if we need to traverse nft objects and the marker is still in nft page but next page is zero -> owned nodes
-    // if we need to traverse nft objects and the marker is not in nft page -> traverse owned nodes
+    // if we need to traverse nft objects and the marker is still in nft page -> traverse nft
+    // objects if we need to traverse nft objects and the marker is still in nft page but next page
+    // is zero -> owned nodes if we need to traverse nft objects and the marker is not in nft page
+    // -> traverse owned nodes
     if (nftIncluded and (!jsonCursor or isNftMarkerNonZero)) {
-        auto const cursorMaybe = traverseNFTObjects(backend, sequence, accountID, hexCursor, limit, yield, atOwnedNode);
+        auto const cursorMaybe =
+            traverseNFTObjects(backend, sequence, accountID, hexCursor, limit, yield, atOwnedNode);
 
         if (!cursorMaybe.has_value())
             return cursorMaybe;
@@ -676,67 +723,79 @@ traverseOwnedNodes(
         auto const [nextNFTPage, nftsCount] = cursorMaybe.value();
 
         // if limit reach , we return the next page and max as marker
-        if (nftsCount >= limit)
-            return AccountCursor{.index = nextNFTPage, .hint = std::numeric_limits<uint32_t>::max()};
+        if (nftsCount >= limit) {
+            return AccountCursor{
+                .index = nextNFTPage,
+                .hint = std::numeric_limits<uint32_t>::max(),
+            };
+        }
 
         // adjust limit ,continue traversing owned nodes
         limit -= nftsCount;
-        hexCursor = beast::zero;
+        hexCursor = beast::kZero;
         startHint = 0;
     } else if (nftIncluded and isNftMarkerZero) {
-        // the last request happen to fetch all the nft, adjust marker to continue traversing owned nodes
-        hexCursor = beast::zero;
+        // the last request happen to fetch all the nft, adjust marker to continue traversing owned
+        // nodes
+        hexCursor = beast::kZero;
         startHint = 0;
     }
 
     return traverseOwnedNodes(
-        backend, ripple::keylet::ownerDir(accountID), hexCursor, startHint, sequence, limit, yield, atOwnedNode
+        backend,
+        xrpl::keylet::ownerDir(accountID),
+        hexCursor,
+        startHint,
+        sequence,
+        limit,
+        yield,
+        atOwnedNode
     );
 }
 
 std::expected<AccountCursor, Status>
 traverseOwnedNodes(
     BackendInterface const& backend,
-    ripple::Keylet const& owner,
-    ripple::uint256 const& hexMarker,
+    xrpl::Keylet const& owner,
+    xrpl::uint256 const& hexMarker,
     std::uint32_t const startHint,
     std::uint32_t sequence,
     std::uint32_t limit,
     boost::asio::yield_context yield,
-    std::function<void(ripple::SLE)> atOwnedNode
+    std::function<void(xrpl::SLE)> atOwnedNode
 )
 {
-    auto cursor = AccountCursor({.index = beast::zero, .hint = 0});
+    auto cursor = AccountCursor({.index = beast::kZero, .hint = 0});
 
     auto const rootIndex = owner;
     auto currentIndex = rootIndex;
     // track the current page we are accessing, will return it as the next hint
     auto currentPage = startHint;
 
-    std::vector<ripple::uint256> keys;
+    std::vector<xrpl::uint256> keys;
     // Only reserve 2048 nodes when fetching all owned ledger objects. If there
     // are more, then keys will allocate more memory, which is suboptimal, but
     // should only occur occasionally.
-    static constexpr std::uint32_t kMIN_NODES = 2048;
-    keys.reserve(std::min(kMIN_NODES, limit));
+    static constexpr std::uint32_t kMinNodes = 2048;
+    keys.reserve(std::min(kMinNodes, limit));
 
-    auto start = std::chrono::system_clock::now();
+    auto const start = std::chrono::system_clock::now();
 
     // If startAfter is not zero try jumping to that page using the hint
     if (hexMarker.isNonZero()) {
-        auto const hintIndex = ripple::keylet::page(rootIndex, startHint);
+        auto const hintIndex = xrpl::keylet::page(rootIndex, startHint);
         auto hintDir = backend.fetchLedgerObject(hintIndex.key, sequence, yield);
 
         if (!hintDir)
-            return std::unexpected{Status(ripple::rpcINVALID_PARAMS, "Invalid marker.")};
+            return std::unexpected{Status(xrpl::RpcInvalidParams, "Invalid marker.")};
 
-        ripple::SerialIter hintDirIt{hintDir->data(), hintDir->size()};
-        ripple::SLE const hintDirSle{hintDirIt, hintIndex.key};
+        xrpl::SerialIter hintDirIt{hintDir->data(), hintDir->size()};
+        xrpl::SLE const hintDirSle{hintDirIt, hintIndex.key};
 
-        if (auto const& indexes = hintDirSle.getFieldV256(ripple::sfIndexes);
+        if (auto const& indexes = hintDirSle.getFieldV256(xrpl::sfIndexes);
             std::ranges::find(indexes, hexMarker) == std::end(indexes)) {
             // the index specified by marker is not in the page specified by marker
-            return std::unexpected{Status(ripple::rpcINVALID_PARAMS, "Invalid marker.")};
+            return std::unexpected{Status(xrpl::RpcInvalidParams, "Invalid marker.")};
         }
 
         currentIndex = hintIndex;
@@ -744,13 +803,16 @@ traverseOwnedNodes(
         for (;;) {
             auto const ownerDir = backend.fetchLedgerObject(currentIndex.key, sequence, yield);
 
-            if (!ownerDir)
-                return std::unexpected{Status(ripple::rpcINVALID_PARAMS, "Owner directory not found.")};
+            if (!ownerDir) {
+                return std::unexpected{
+                    Status(xrpl::RpcInvalidParams, "Owner directory not found.")
+                };
+            }
 
-            ripple::SerialIter ownedDirIt{ownerDir->data(), ownerDir->size()};
-            ripple::SLE const ownedDirSle{ownedDirIt, currentIndex.key};
+            xrpl::SerialIter ownedDirIt{ownerDir->data(), ownerDir->size()};
+            xrpl::SLE const ownedDirSle{ownedDirIt, currentIndex.key};
 
-            for (auto const& key : ownedDirSle.getFieldV256(ripple::sfIndexes)) {
+            for (auto const& key : ownedDirSle.getFieldV256(xrpl::sfIndexes)) {
                 if (!found) {
                     if (key == hexMarker)
                         found = true;
@@ -768,11 +830,11 @@ traverseOwnedNodes(
                 break;
             }
             // the next page
-            auto const uNodeNext = ownedDirSle.getFieldU64(ripple::sfIndexNext);
+            auto const uNodeNext = ownedDirSle.getFieldU64(xrpl::sfIndexNext);
             if (uNodeNext == 0)
                 break;
 
-            currentIndex = ripple::keylet::page(rootIndex, uNodeNext);
+            currentIndex = xrpl::keylet::page(rootIndex, uNodeNext);
             currentPage = uNodeNext;
         }
     } else {
@@ -782,10 +844,10 @@ traverseOwnedNodes(
             if (!ownerDir)
                 break;
 
-            ripple::SerialIter ownedDirIt{ownerDir->data(), ownerDir->size()};
-            ripple::SLE const ownedDirSle{ownedDirIt, currentIndex.key};
+            xrpl::SerialIter ownedDirIt{ownerDir->data(), ownerDir->size()};
+            xrpl::SLE const ownedDirSle{ownedDirIt, currentIndex.key};
 
-            for (auto const& key : ownedDirSle.getFieldV256(ripple::sfIndexes)) {
+            for (auto const& key : ownedDirSle.getFieldV256(xrpl::sfIndexes)) {
                 keys.push_back(key);
 
                 if (--limit == 0)
@@ -797,82 +859,91 @@ traverseOwnedNodes(
                 break;
             }
 
-            auto const uNodeNext = ownedDirSle.getFieldU64(ripple::sfIndexNext);
+            auto const uNodeNext = ownedDirSle.getFieldU64(xrpl::sfIndexNext);
             if (uNodeNext == 0)
                 break;
 
-            currentIndex = ripple::keylet::page(rootIndex, uNodeNext);
+            currentIndex = xrpl::keylet::page(rootIndex, uNodeNext);
             currentPage = uNodeNext;
         }
     }
-    auto end = std::chrono::system_clock::now();
+    auto const end = std::chrono::system_clock::now();
 
-    LOG(gLog.debug()) << fmt::format(
+    static util::Logger const log{"RPC"};  // NOLINT(readability-identifier-naming)
+
+    LOG(log.debug()) << fmt::format(
         "Time loading owned directories: {} milliseconds, entries size: {}",
         std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count(),
         keys.size()
     );
 
-    auto [objects, timeDiff] = util::timed([&]() { return backend.fetchLedgerObjects(keys, sequence, yield); });
+    auto [objects, timeDiff] =
+        util::timed([&] { return backend.fetchLedgerObjects(keys, sequence, yield); });
 
-    LOG(gLog.debug()) << "Time loading owned entries: " << timeDiff << " milliseconds";
+    LOG(log.debug()) << "Time loading owned entries: " << timeDiff << " milliseconds";
 
     for (auto i = 0u; i < objects.size(); ++i) {
-        ripple::SerialIter it{objects[i].data(), objects[i].size()};
-        atOwnedNode(ripple::SLE{it, keys[i]});
+        xrpl::SerialIter it{objects[i].data(), objects[i].size()};
+        atOwnedNode(xrpl::SLE{it, keys[i]});
     }
 
     if (limit == 0)
         return cursor;
 
-    return AccountCursor({.index = beast::zero, .hint = 0});
+    return AccountCursor({.index = beast::kZero, .hint = 0});
 }
 
-std::shared_ptr<ripple::SLE const>
+std::shared_ptr<xrpl::SLE const>
 read(
     std::shared_ptr<data::BackendInterface const> const& backend,
-    ripple::Keylet const& keylet,
-    ripple::LedgerHeader const& lgrInfo,
+    xrpl::Keylet const& keylet,
+    xrpl::LedgerHeader const& lgrInfo,
     web::Context const& context
 )
 {
-    if (auto const blob = backend->fetchLedgerObject(keylet.key, lgrInfo.seq, context.yield); blob) {
-        return std::make_shared<ripple::SLE const>(ripple::SerialIter{blob->data(), blob->size()}, keylet.key);
+    if (auto const blob = backend->fetchLedgerObject(keylet.key, lgrInfo.seq, context.yield);
+        blob) {
+        return std::make_shared<xrpl::SLE const>(
+            xrpl::SerialIter{blob->data(), blob->size()}, keylet.key
+        );
     }
 
     return nullptr;
 }
 
-std::optional<ripple::Seed>
+std::optional<xrpl::Seed>
 parseRippleLibSeed(boost::json::value const& value)
 {
     // ripple-lib encodes seed used to generate an Ed25519 wallet in a
-    // non-standard way. While rippled never encode seeds that way, we
+    // non-standard way. While xrpld never encode seeds that way, we
     // try to detect such keys to avoid user confusion.
     if (!value.is_string())
         return {};
 
-    auto const result = ripple::decodeBase58Token(boost::json::value_to<std::string>(value), ripple::TokenType::None);
+    auto const result =
+        xrpl::decodeBase58Token(boost::json::value_to<std::string>(value), xrpl::TokenType::None);
 
-    static constexpr std::size_t kSEED_SIZE = 18;
-    static constexpr std::array<std::uint8_t, 2> kSEED_PREFIX = {0xE1, 0x4B};
-    if (result.size() == kSEED_SIZE && static_cast<std::uint8_t>(result[0]) == kSEED_PREFIX[0] &&
-        static_cast<std::uint8_t>(result[1]) == kSEED_PREFIX[1])
-        return ripple::Seed(ripple::makeSlice(result.substr(2)));
+    static constexpr std::size_t kSeedSize = 18;
+    static constexpr std::array<std::uint8_t, 2> kSeedPrefix = {0xE1, 0x4B};
+    if (result.size() == kSeedSize && static_cast<std::uint8_t>(result[0]) == kSeedPrefix[0] &&
+        static_cast<std::uint8_t>(result[1]) == kSeedPrefix[1])
+        return xrpl::Seed(xrpl::makeSlice(result.substr(2)));
 
     return {};
 }
 
-std::vector<ripple::AccountID>
+std::vector<xrpl::AccountID>
 getAccountsFromTransaction(boost::json::object const& transaction)
 {
-    std::vector<ripple::AccountID> accounts = {};
+    std::vector<xrpl::AccountID> accounts = {};
     for (auto const& [key, value] : transaction) {
         if (value.is_object()) {
             auto inObject = getAccountsFromTransaction(value.as_object());
             accounts.insert(accounts.end(), inObject.begin(), inObject.end());
         } else if (value.is_string()) {
-            auto const account = util::parseBase58Wrapper<ripple::AccountID>(boost::json::value_to<std::string>(value));
+            auto const account = util::parseBase58Wrapper<xrpl::AccountID>(
+                boost::json::value_to<std::string>(value)
+            );
             if (account) {
                 accounts.push_back(*account);
             }
@@ -886,30 +957,30 @@ bool
 isGlobalFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 )
 {
-    if (ripple::isXRP(issuer))
+    if (xrpl::isXRP(issuer))
         return false;
 
-    auto key = ripple::keylet::account(issuer).key;
+    auto const key = xrpl::keylet::account(issuer).key;
     auto blob = backend.fetchLedgerObject(key, sequence, yield);
 
     if (!blob)
         return false;
 
-    ripple::SerialIter it{blob->data(), blob->size()};
-    ripple::SLE const sle{it, key};
+    xrpl::SerialIter it{blob->data(), blob->size()};
+    xrpl::SLE const sle{it, key};
 
-    return sle.isFlag(ripple::lsfGlobalFreeze);
+    return sle.isFlag(xrpl::lsfGlobalFreeze);
 }
 
 bool
 fetchAndCheckAnyFlagsExists(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::Keylet const& keylet,
+    xrpl::Keylet const& keylet,
     std::vector<std::uint32_t> const& flags,
     boost::asio::yield_context yield
 )
@@ -919,8 +990,8 @@ fetchAndCheckAnyFlagsExists(
     if (!blob)
         return false;
 
-    ripple::SerialIter it{blob->data(), blob->size()};
-    ripple::SLE const sle{it, keylet.key};
+    xrpl::SerialIter it{blob->data(), blob->size()};
+    xrpl::SLE const sle{it, keylet.key};
 
     return std::ranges::any_of(flags, [sle](std::uint32_t flag) { return sle.isFlag(flag); });
 }
@@ -929,27 +1000,27 @@ bool
 isFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 )
 {
-    if (ripple::isXRP(currency))
+    if (xrpl::isXRP(currency))
         return false;
 
     if (fetchAndCheckAnyFlagsExists(
-            backend, sequence, ripple::keylet::account(issuer), {ripple::lsfGlobalFreeze}, yield
+            backend, sequence, xrpl::keylet::account(issuer), {xrpl::lsfGlobalFreeze}, yield
         ))
         return true;
 
-    auto const trustLineKeylet = ripple::keylet::line(account, issuer, currency);
+    auto const trustLineKeylet = xrpl::keylet::trustLine(account, issuer, currency);
     return issuer != account &&
         fetchAndCheckAnyFlagsExists(
                backend,
                sequence,
                trustLineKeylet,
-               {(issuer > account) ? ripple::lsfHighFreeze : ripple::lsfLowFreeze},
+               {(issuer > account) ? xrpl::lsfHighFreeze : xrpl::lsfLowFreeze},
                yield
         );
 }
@@ -958,22 +1029,22 @@ bool
 isDeepFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 )
 {
-    if (ripple::isXRP(currency))
+    if (xrpl::isXRP(currency))
         return false;
 
     if (issuer == account)
         return false;
 
-    auto const trustLineKeylet = ripple::keylet::line(account, issuer, currency);
+    auto const trustLineKeylet = xrpl::keylet::trustLine(account, issuer, currency);
 
     return fetchAndCheckAnyFlagsExists(
-        backend, sequence, trustLineKeylet, {ripple::lsfHighDeepFreeze, ripple::lsfLowDeepFreeze}, yield
+        backend, sequence, trustLineKeylet, {xrpl::lsfHighDeepFreeze, xrpl::lsfLowDeepFreeze}, yield
     );
 }
 
@@ -981,9 +1052,9 @@ bool
 isLPTokenFrozen(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Issue const& asset,
-    ripple::Issue const& asset2,
+    xrpl::AccountID const& account,
+    xrpl::Issue const& asset,
+    xrpl::Issue const& asset2,
     boost::asio::yield_context yield
 )
 {
@@ -991,33 +1062,40 @@ isLPTokenFrozen(
         isFrozen(backend, sequence, account, asset2.currency, asset2.account, yield);
 }
 
-ripple::XRPAmount
+xrpl::XRPAmount
 xrpLiquid(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& id,
+    xrpl::AccountID const& id,
     boost::asio::yield_context yield
 )
 {
-    auto const key = ripple::keylet::account(id).key;
+    auto const key = xrpl::keylet::account(id).key;
     auto blob = backend.fetchLedgerObject(key, sequence, yield);
 
     if (!blob)
-        return beast::zero;
+        return beast::kZero;
 
-    ripple::SerialIter it{blob->data(), blob->size()};
-    ripple::SLE const sle{it, key};
+    xrpl::SerialIter it{blob->data(), blob->size()};
+    xrpl::SLE const sle{it, key};
 
-    std::uint32_t const ownerCount = sle.getFieldU32(ripple::sfOwnerCount);
+    std::uint32_t const ownerCount = sle.getFieldU32(xrpl::sfOwnerCount);
 
-    auto balance = sle.getFieldAmount(ripple::sfBalance);
+    // A sponsored account pays no base reserve of its own, and an account pays one extra base
+    // reserve for every account it sponsors. Before the Sponsor amendment activates neither field
+    // is ever set, so this evaluates to 1 and matches the previous behaviour.
+    std::uint32_t const accountCount = (sle.isFieldPresent(xrpl::sfSponsor) ? 0 : 1) +
+        sle.getFieldU32(xrpl::sfSponsoringAccountCount);
 
-    ripple::STAmount const amount = [&]() {
+    auto balance = sle.getFieldAmount(xrpl::sfBalance);
+
+    xrpl::STAmount const amount = [&] {
         // AMM doesn't require the reserves
-        if ((sle.getFlags() & ripple::lsfAMMNode) != 0u)
+        if ((sle.getFlags() & xrpl::lsfAMMNode) != 0u)
             return balance;
-        auto const reserve = backend.fetchFees(sequence, yield)->accountReserve(ownerCount);
-        ripple::STAmount amount = balance - reserve;
+        auto const reserve =
+            backend.fetchFees(sequence, yield)->accountReserve(ownerCount, accountCount);
+        xrpl::STAmount amount = balance - reserve;
         if (balance < reserve)
             amount.clear();
         return amount;
@@ -1026,13 +1104,13 @@ xrpLiquid(
     return amount.xrp();
 }
 
-ripple::STAmount
+xrpl::STAmount
 accountFunds(
     BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t const sequence,
-    ripple::STAmount const& amount,
-    ripple::AccountID const& id,
+    xrpl::STAmount const& amount,
+    xrpl::AccountID const& id,
     boost::asio::yield_context yield
 )
 {
@@ -1040,112 +1118,128 @@ accountFunds(
         return amount;
     }
 
-    return accountHolds(backend, amendmentCenter, sequence, id, amount.getCurrency(), amount.getIssuer(), true, yield);
+    return accountHolds(
+        backend,
+        amendmentCenter,
+        sequence,
+        id,
+        amount.get<xrpl::Issue>().currency,
+        amount.getIssuer(),
+        true,
+        yield
+    );
 }
 
-ripple::STAmount
+xrpl::STAmount
 ammAccountHolds(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     bool const zeroIfFrozen,
     boost::asio::yield_context yield
 )
 {
-    ripple::STAmount amount;
-    ASSERT(!ripple::isXRP(currency), "LPToken currency can never be XRP");
-    if (ripple::isXRP(currency))
+    xrpl::STAmount amount;
+    ASSERT(!xrpl::isXRP(currency), "LPToken currency can never be XRP");
+    if (xrpl::isXRP(currency))
         return {xrpLiquid(backend, sequence, account, yield)};
 
-    auto const key = ripple::keylet::line(account, issuer, currency).key;
+    auto const key = xrpl::keylet::trustLine(account, issuer, currency).key;
     auto const blob = backend.fetchLedgerObject(key, sequence, yield);
 
     if (!blob) {
-        amount.setIssue(ripple::Issue(currency, issuer));
+        amount.setIssue(xrpl::Issue(currency, issuer));
         amount.clear();
         return amount;
     }
 
-    ripple::SerialIter it{blob->data(), blob->size()};
-    ripple::SLE const sle{it, key};
+    xrpl::SerialIter it{blob->data(), blob->size()};
+    xrpl::SLE const sle{it, key};
 
     if (zeroIfFrozen &&
         (isFrozen(backend, sequence, account, currency, issuer, yield) ||
          isDeepFrozen(backend, sequence, account, currency, issuer, yield))) {
-        amount.setIssue(ripple::Issue(currency, issuer));
+        amount.setIssue(xrpl::Issue(currency, issuer));
         amount.clear();
     } else {
-        amount = sle.getFieldAmount(ripple::sfBalance);
+        amount = sle.getFieldAmount(xrpl::sfBalance);
         if (account > issuer) {
             // Put balance in account terms.
             amount.negate();
         }
-        amount.setIssuer(issuer);
+        amount.setIssue(xrpl::Issue{amount.get<xrpl::Issue>().currency, issuer});
     }
 
     return amount;
 }
 
-ripple::STAmount
+xrpl::STAmount
 accountHolds(
     BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t sequence,
-    ripple::AccountID const& account,
-    ripple::Currency const& currency,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& account,
+    xrpl::Currency const& currency,
+    xrpl::AccountID const& issuer,
     bool const zeroIfFrozen,
     boost::asio::yield_context yield
 )
 {
-    ripple::STAmount amount;
-    if (ripple::isXRP(currency))
+    xrpl::STAmount amount;
+    if (xrpl::isXRP(currency))
         return {xrpLiquid(backend, sequence, account, yield)};
 
-    auto const key = ripple::keylet::line(account, issuer, currency).key;
+    auto const key = xrpl::keylet::trustLine(account, issuer, currency).key;
     auto const blob = backend.fetchLedgerObject(key, sequence, yield);
 
     if (!blob) {
+        amount.setIssue(xrpl::Issue(currency, issuer));
         amount.clear();
         return amount;
     }
 
-    auto const allowBalance = [&]() {
+    auto const allowBalance = [&] {
         if (!zeroIfFrozen)
             return true;
 
         if (isFrozen(backend, sequence, account, currency, issuer, yield))
             return false;
 
-        if (amendmentCenter.isEnabled(yield, data::Amendments::fixFrozenLPTokenTransfer, sequence)) {
-            auto const issuerBlob = backend.fetchLedgerObject(ripple::keylet::account(issuer).key, sequence, yield);
+        if (amendmentCenter.isEnabled(
+                yield, data::Amendments::fixFrozenLPTokenTransfer, sequence
+            )) {
+            auto const issuerBlob =
+                backend.fetchLedgerObject(xrpl::keylet::account(issuer).key, sequence, yield);
 
             if (!issuerBlob)
                 return false;
 
-            ripple::SLE const issuerSle{
-                ripple::SerialIter{issuerBlob->data(), issuerBlob->size()}, ripple::keylet::account(issuer).key
+            xrpl::SLE const issuerSle{
+                xrpl::SerialIter{issuerBlob->data(), issuerBlob->size()},
+                xrpl::keylet::account(issuer).key
             };
 
-            // if the issuer is an amm account, then currency is lptoken, so we will need to check if the
-            // assets in the pool are frozen as well
-            if (issuerSle.isFieldPresent(ripple::sfAMMID)) {
-                auto const ammKeylet = ripple::keylet::amm(issuerSle[ripple::sfAMMID]);
+            // if the issuer is an amm account, then currency is lptoken, so we will need to check
+            // if the assets in the pool are frozen as well
+            if (issuerSle.isFieldPresent(xrpl::sfAMMID)) {
+                auto const ammKeylet = xrpl::keylet::amm(issuerSle[xrpl::sfAMMID]);
                 auto const ammBlob = backend.fetchLedgerObject(ammKeylet.key, sequence, yield);
 
                 if (!ammBlob)
                     return false;
 
-                ripple::SLE const ammSle{ripple::SerialIter{ammBlob->data(), ammBlob->size()}, ammKeylet.key};
+                xrpl::SLE const ammSle{
+                    xrpl::SerialIter{ammBlob->data(), ammBlob->size()}, ammKeylet.key
+                };
 
                 return !isLPTokenFrozen(
                     backend,
                     sequence,
                     account,
-                    ammSle[ripple::sfAsset].get<ripple::Issue>(),
-                    ammSle[ripple::sfAsset2].get<ripple::Issue>(),
+                    ammSle[xrpl::sfAsset].get<xrpl::Issue>(),
+                    ammSle[xrpl::sfAsset2].get<xrpl::Issue>(),
                     yield
                 );
             }
@@ -1155,50 +1249,110 @@ accountHolds(
     }();
 
     if (allowBalance) {
-        ripple::SerialIter it{blob->data(), blob->size()};
-        ripple::SLE const sle{it, key};
+        xrpl::SerialIter it{blob->data(), blob->size()};
+        xrpl::SLE const sle{it, key};
 
-        amount = sle.getFieldAmount(ripple::sfBalance);
+        amount = sle.getFieldAmount(xrpl::sfBalance);
         if (account > issuer) {
             // Put balance in account terms.
             amount.negate();
         }
-        amount.setIssuer(issuer);
+        amount.setIssue(xrpl::Issue{amount.get<xrpl::Issue>().currency, issuer});
     } else {
-        amount.setIssue(ripple::Issue(currency, issuer));
+        amount.setIssue(xrpl::Issue(currency, issuer));
         amount.clear();
     }
 
     return amount;
 }
 
-ripple::Rate
+xrpl::Rate
 transferRate(
     BackendInterface const& backend,
     std::uint32_t sequence,
-    ripple::AccountID const& issuer,
+    xrpl::AccountID const& issuer,
     boost::asio::yield_context yield
 )
 {
-    auto key = ripple::keylet::account(issuer).key;
+    auto const key = xrpl::keylet::account(issuer).key;
     auto blob = backend.fetchLedgerObject(key, sequence, yield);
 
     if (blob) {
-        ripple::SerialIter it{blob->data(), blob->size()};
-        ripple::SLE const sle{it, key};
+        xrpl::SerialIter it{blob->data(), blob->size()};
+        xrpl::SLE const sle{it, key};
 
-        if (sle.isFieldPresent(ripple::sfTransferRate))
-            return ripple::Rate{sle.getFieldU32(ripple::sfTransferRate)};
+        if (sle.isFieldPresent(xrpl::sfTransferRate))
+            return xrpl::Rate{sle.getFieldU32(xrpl::sfTransferRate)};
     }
 
-    return ripple::parityRate;
+    return xrpl::kParityRate;
+}
+
+xrpl::STAmount
+accountHoldsMPT(
+    BackendInterface const& backend,
+    std::uint32_t sequence,
+    xrpl::AccountID const& account,
+    xrpl::MPTIssue const& mptIssue,
+    bool zeroIfFrozen,
+    boost::asio::yield_context yield
+)
+{
+    xrpl::STAmount zero{mptIssue, 0};
+
+    if (account == mptIssue.getIssuer()) {
+        // Issuer: available = MaximumAmount - OutstandingAmount
+        auto const issuanceKey = xrpl::keylet::mptokenIssuance(mptIssue.getMptID()).key;
+        auto const issuanceBlob = backend.fetchLedgerObject(issuanceKey, sequence, yield);
+        if (!issuanceBlob)
+            return zero;
+        xrpl::SerialIter it{issuanceBlob->data(), issuanceBlob->size()};
+        xrpl::SLE const sle{it, issuanceKey};
+        auto const maxAmount = sle.isFieldPresent(xrpl::sfMaximumAmount)
+            ? sle.getFieldU64(xrpl::sfMaximumAmount)
+            : xrpl::kMaxMpTokenAmount;
+        auto const outstanding = sle.isFieldPresent(xrpl::sfOutstandingAmount)
+            ? sle.getFieldU64(xrpl::sfOutstandingAmount)
+            : 0u;
+        auto const available = (outstanding > maxAmount) ? 0u : (maxAmount - outstanding);
+        return xrpl::STAmount{mptIssue, available};
+    }
+
+    auto const key = xrpl::keylet::mptoken(mptIssue.getMptID(), account).key;
+    auto const blob = backend.fetchLedgerObject(key, sequence, yield);
+    if (!blob)
+        return zero;
+
+    xrpl::SerialIter it{blob->data(), blob->size()};
+    xrpl::SLE const sle{it, key};
+
+    auto const issuanceKey = xrpl::keylet::mptokenIssuance(mptIssue.getMptID()).key;
+    auto const issuanceBlob = backend.fetchLedgerObject(issuanceKey, sequence, yield);
+    std::optional<xrpl::SLE> issuanceSle;
+    if (issuanceBlob) {
+        xrpl::SerialIter issuanceIt{issuanceBlob->data(), issuanceBlob->size()};
+        issuanceSle.emplace(issuanceIt, issuanceKey);
+    }
+
+    if (zeroIfFrozen) {
+        if (issuanceSle && issuanceSle->isFlag(xrpl::lsfMPTLocked))
+            return zero;
+        if (sle.isFlag(xrpl::lsfMPTLocked))
+            return zero;
+    }
+
+    if (issuanceSle && issuanceSle->isFlag(xrpl::lsfMPTRequireAuth) &&
+        !sle.isFlag(xrpl::lsfMPTAuthorized))
+        return zero;
+
+    return xrpl::STAmount{mptIssue, sle.getFieldU64(xrpl::sfMPTAmount)};
 }
 
 boost::json::array
 postProcessOrderBook(
     std::vector<data::LedgerObject> const& offers,
-    ripple::Book const& book,
-    ripple::AccountID const& takerID,
+    xrpl::Book const& book,
+    xrpl::AccountID const& takerID,
     data::BackendInterface const& backend,
     data::AmendmentCenterInterface const& amendmentCenter,
     std::uint32_t const ledgerSequence,
@@ -1207,74 +1361,91 @@ postProcessOrderBook(
 {
     boost::json::array jsonOffers;
 
-    std::map<ripple::AccountID, ripple::STAmount> umBalance;
+    std::map<xrpl::AccountID, xrpl::STAmount> umBalance;
 
-    bool const globalFreeze = isGlobalFrozen(backend, ledgerSequence, book.out.account, yield) ||
-        isGlobalFrozen(backend, ledgerSequence, book.in.account, yield);
+    bool const globalFreeze =
+        isGlobalFrozen(backend, ledgerSequence, book.out.getIssuer(), yield) ||
+        isGlobalFrozen(backend, ledgerSequence, book.in.getIssuer(), yield);
 
-    auto rate = transferRate(backend, ledgerSequence, book.out.account, yield);
+    auto const rate = transferRate(backend, ledgerSequence, book.out.getIssuer(), yield);
 
     for (auto const& obj : offers) {
         try {
-            ripple::SerialIter it{obj.blob.data(), obj.blob.size()};
-            ripple::SLE const offer{it, obj.key};
-            ripple::uint256 const bookDir = offer.getFieldH256(ripple::sfBookDirectory);
+            xrpl::SerialIter it{obj.blob.data(), obj.blob.size()};
+            xrpl::SLE const offer{it, obj.key};
+            xrpl::uint256 const bookDir = offer.getFieldH256(xrpl::sfBookDirectory);
 
-            auto const uOfferOwnerID = offer.getAccountID(ripple::sfAccount);
-            auto const& saTakerGets = offer.getFieldAmount(ripple::sfTakerGets);
-            auto const& saTakerPays = offer.getFieldAmount(ripple::sfTakerPays);
-            ripple::STAmount saOwnerFunds;
+            auto const uOfferOwnerID = offer.getAccountID(xrpl::sfAccount);
+            auto const& saTakerGets = offer.getFieldAmount(xrpl::sfTakerGets);
+            auto const& saTakerPays = offer.getFieldAmount(xrpl::sfTakerPays);
+            xrpl::STAmount saOwnerFunds;
             bool firstOwnerOffer = true;
 
-            if (book.out.account == uOfferOwnerID) {
-                // If an offer is selling issuer's own IOUs, it is fully
-                // funded.
+            if (book.out.getIssuer() == uOfferOwnerID) {
+                // If an offer is selling the issuer's own asset, it is treated as fully funded.
+                // This mirrors xrpld's getBookPage for both IOU and MPT.
+                //
+                // NOTE: xrpld has a separate fix (issuerFundsToSelfIssue) that bounds an MPT
+                // issuer's self-issued offers by the remaining issuance capacity
+                // (MaximumAmount - OutstandingAmount). It is not part of the getBookPage logic
+                // mirrored here; port it if/when clio mirrors that updated getBookPage.
                 saOwnerFunds = saTakerGets;
             } else if (globalFreeze) {
                 // If either asset is globally frozen, consider all offers
                 // that aren't ours to be totally unfunded
                 saOwnerFunds.clear(book.out);
             } else {
-                auto umBalanceEntry = umBalance.find(uOfferOwnerID);
+                auto const umBalanceEntry = umBalance.find(uOfferOwnerID);
                 if (umBalanceEntry != umBalance.end()) {
                     // Found in running balance table.
 
                     saOwnerFunds = umBalanceEntry->second;
                     firstOwnerOffer = false;
                 } else {
-                    saOwnerFunds = accountHolds(
-                        backend,
-                        amendmentCenter,
-                        ledgerSequence,
-                        uOfferOwnerID,
-                        book.out.currency,
-                        book.out.account,
-                        true,
-                        yield
-                    );
+                    if (book.out.holds<xrpl::MPTIssue>()) {
+                        saOwnerFunds = accountHoldsMPT(
+                            backend,
+                            ledgerSequence,
+                            uOfferOwnerID,
+                            book.out.get<xrpl::MPTIssue>(),
+                            true,
+                            yield
+                        );
+                    } else {
+                        saOwnerFunds = accountHolds(
+                            backend,
+                            amendmentCenter,
+                            ledgerSequence,
+                            uOfferOwnerID,
+                            book.out.get<xrpl::Issue>().currency,
+                            book.out.getIssuer(),
+                            true,
+                            yield
+                        );
+                    }
 
-                    if (saOwnerFunds < beast::zero)
+                    if (saOwnerFunds < beast::kZero)
                         saOwnerFunds.clear();
                 }
             }
 
             boost::json::object offerJson = toJson(offer);
 
-            ripple::STAmount saTakerGetsFunded;
-            ripple::STAmount saOwnerFundsLimit = saOwnerFunds;
-            ripple::Rate offerRate = ripple::parityRate;
-            ripple::STAmount const dirRate = ripple::amountFromQuality(getQuality(bookDir));
+            xrpl::STAmount saTakerGetsFunded;
+            xrpl::STAmount saOwnerFundsLimit = saOwnerFunds;
+            xrpl::Rate offerRate = xrpl::kParityRate;
+            xrpl::STAmount const dirRate = xrpl::amountFromQuality(getQuality(bookDir));
 
-            if (rate != ripple::parityRate
+            if (rate != xrpl::kParityRate
                 // Have a transfer fee.
-                && takerID != book.out.account
+                && takerID != book.out.getIssuer()
                 // Not taking offers of own IOUs.
-                && book.out.account != uOfferOwnerID)
+                && book.out.getIssuer() != uOfferOwnerID)
             // Offer owner not issuing ownfunds
             {
                 // Need to charge a transfer fee to offer owner.
                 offerRate = rate;
-                saOwnerFundsLimit = ripple::divide(saOwnerFunds, offerRate);
+                saOwnerFundsLimit = xrpl::divide(saOwnerFunds, offerRate);
             }
 
             if (saOwnerFundsLimit >= saTakerGets) {
@@ -1282,15 +1453,19 @@ postProcessOrderBook(
                 saTakerGetsFunded = saTakerGets;
             } else {
                 saTakerGetsFunded = saOwnerFundsLimit;
-                offerJson["taker_gets_funded"] = toBoostJson(saTakerGetsFunded.getJson(ripple::JsonOptions::none));
-                offerJson["taker_pays_funded"] =
-                    toBoostJson(std::min(saTakerPays, ripple::multiply(saTakerGetsFunded, dirRate, saTakerPays.issue()))
-                                    .getJson(ripple::JsonOptions::none));
+                offerJson["taker_gets_funded"] =
+                    toBoostJson(saTakerGetsFunded.getJson(xrpl::JsonOptions::Values::None));
+                offerJson["taker_pays_funded"] = toBoostJson(
+                    std::min(
+                        saTakerPays, xrpl::multiply(saTakerGetsFunded, dirRate, saTakerPays.asset())
+                    )
+                        .getJson(xrpl::JsonOptions::Values::None)
+                );
             }
 
-            ripple::STAmount const saOwnerPays = (ripple::parityRate == offerRate)
+            xrpl::STAmount const saOwnerPays = (xrpl::kParityRate == offerRate)
                 ? saTakerGetsFunded
-                : std::min(saOwnerFunds, ripple::multiply(saTakerGetsFunded, offerRate));
+                : std::min(saOwnerFunds, xrpl::multiply(saTakerGetsFunded, offerRate));
 
             umBalance[uOfferOwnerID] = saOwnerFunds - saOwnerPays;
 
@@ -1301,210 +1476,252 @@ postProcessOrderBook(
 
             jsonOffers.push_back(offerJson);
         } catch (std::exception const& e) {
-            LOG(gLog.error()) << "caught exception: " << e.what();
+            util::Logger const log{"RPC"};
+            LOG(log.error()) << "caught exception: " << e.what();
         }
     }
     return jsonOffers;
 }
 
-// get book via currency type
-std::expected<ripple::Book, Status>
+std::expected<xrpl::Book, Status>
 parseBook(
-    ripple::Currency pays,
-    ripple::AccountID payIssuer,
-    ripple::Currency gets,
-    ripple::AccountID getIssuer,
+    xrpl::Currency pays,
+    xrpl::AccountID payIssuer,
+    xrpl::Currency gets,
+    xrpl::AccountID getIssuer,
     std::optional<std::string> const& domain
 )
 {
-    if (isXRP(pays) && !isXRP(payIssuer)) {
-        return std::unexpected{Status{
-            RippledError::rpcSRC_ISR_MALFORMED, "Unneeded field 'taker_pays.issuer' for XRP currency specification."
-        }};
-    }
+    return parseBook(xrpl::Issue{pays, payIssuer}, xrpl::Issue{gets, getIssuer}, domain);
+}
 
-    if (!isXRP(pays) && isXRP(payIssuer)) {
-        return std::unexpected{
-            Status{RippledError::rpcSRC_ISR_MALFORMED, "Invalid field 'taker_pays.issuer', expected non-XRP issuer."}
-        };
-    }
+std::expected<xrpl::Book, Status>
+parseBook(
+    xrpl::Asset const& pays,
+    xrpl::Asset const& gets,
+    std::optional<std::string> const& domain
+)
+{
+    auto const checkIssuer = [](xrpl::Asset const& asset,
+                                std::string_view field,
+                                XrpldError error) -> std::optional<Status> {
+        if (!asset.holds<xrpl::Issue>())
+            return std::nullopt;
 
-    if (ripple::isXRP(gets) && !ripple::isXRP(getIssuer)) {
-        return std::unexpected{Status{
-            RippledError::rpcDST_ISR_MALFORMED, "Unneeded field 'taker_gets.issuer' for XRP currency specification."
-        }};
-    }
+        auto const& issue = asset.get<xrpl::Issue>();
+        if (xrpl::isXRP(issue.currency) && !xrpl::isXRP(issue.account)) {
+            return Status{
+                error,
+                fmt::format("Unneeded field '{}.issuer' for XRP currency specification.", field)
+            };
+        }
+        if (!xrpl::isXRP(issue.currency) && xrpl::isXRP(issue.account)) {
+            return Status{
+                error, fmt::format("Invalid field '{}.issuer', expected non-XRP issuer.", field)
+            };
+        }
+        return std::nullopt;
+    };
 
-    if (!ripple::isXRP(gets) && ripple::isXRP(getIssuer)) {
-        return std::unexpected{
-            Status{RippledError::rpcDST_ISR_MALFORMED, "Invalid field 'taker_gets.issuer', expected non-XRP issuer."}
-        };
-    }
+    if (auto const err = checkIssuer(pays, JS(taker_pays), XrpldError::RpcSrcIsrMalformed))
+        return std::unexpected{*err};
 
-    if (pays == gets && payIssuer == getIssuer)
-        return std::unexpected{Status{RippledError::rpcBAD_MARKET, "badMarket"}};
+    if (auto const err = checkIssuer(gets, JS(taker_gets), XrpldError::RpcDstIsrMalformed))
+        return std::unexpected{*err};
 
-    std::optional<ripple::uint256> domainID = std::nullopt;
+    std::optional<xrpl::uint256> domainID = std::nullopt;
     if (domain.has_value()) {
-        ripple::uint256 dom;
-        if (!dom.parseHex(*domain))
-            return std::unexpected{Status{RippledError::rpcDOMAIN_MALFORMED}};
+        xrpl::uint256 dom;
+        if (!dom.parseHex(*domain)) {
+            return std::unexpected{
+                Status{XrpldError::RpcDomainMalformed, "Unable to parse domain."}
+            };
+        }
         domainID = dom;
     }
 
-    return ripple::Book{{pays, payIssuer}, {gets, getIssuer}, domainID};
+    if (pays == gets)
+        return std::unexpected{Status{XrpldError::RpcBadMarket}};
+
+    return xrpl::Book{pays, gets, domainID};
 }
 
-std::expected<ripple::Book, Status>
+std::expected<xrpl::Book, Status>
 parseBook(boost::json::object const& request)
 {
-    if (!request.contains("taker_pays"))
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Missing field 'taker_pays'"}};
+    if (!request.contains("taker_pays")) {
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "Missing field 'taker_pays'"}};
+    }
 
-    if (!request.contains("taker_gets"))
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Missing field 'taker_gets'"}};
+    if (!request.contains("taker_gets")) {
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "Missing field 'taker_gets'"}};
+    }
 
-    if (!request.at("taker_pays").is_object())
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Field 'taker_pays' is not an object"}};
+    if (!request.at("taker_pays").is_object()) {
+        return std::unexpected{
+            Status{XrpldError::RpcInvalidParams, "Field 'taker_pays' is not an object"}
+        };
+    }
 
-    if (!request.at("taker_gets").is_object())
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "Field 'taker_gets' is not an object"}};
+    if (!request.at("taker_gets").is_object()) {
+        return std::unexpected{
+            Status{XrpldError::RpcInvalidParams, "Field 'taker_gets' is not an object"}
+        };
+    }
 
     auto takerPays = request.at("taker_pays").as_object();
     if (!takerPays.contains("currency"))
-        return std::unexpected{Status{RippledError::rpcSRC_CUR_MALFORMED}};
+        return std::unexpected{Status{XrpldError::RpcSrcCurMalformed}};
 
     if (!takerPays.at("currency").is_string())
-        return std::unexpected{Status{RippledError::rpcSRC_CUR_MALFORMED}};
+        return std::unexpected{Status{XrpldError::RpcSrcCurMalformed}};
 
     auto takerGets = request.at("taker_gets").as_object();
     if (!takerGets.contains("currency"))
-        return std::unexpected{Status{RippledError::rpcDST_AMT_MALFORMED}};
+        return std::unexpected{Status{XrpldError::RpcDstAmtMalformed}};
 
     if (!takerGets.at("currency").is_string()) {
         return std::unexpected{Status{
-            RippledError::rpcDST_AMT_MALFORMED,
+            XrpldError::RpcDstAmtMalformed,
         }};
     }
 
     if (request.contains("domain") && !request.at("domain").is_string())
-        return std::unexpected{Status{RippledError::rpcDOMAIN_MALFORMED}};
+        return std::unexpected{Status{XrpldError::RpcDomainMalformed}};
 
-    ripple::Currency payCurrency;
-    if (!ripple::to_currency(payCurrency, boost::json::value_to<std::string>(takerPays.at("currency"))))
-        return std::unexpected{Status{RippledError::rpcSRC_CUR_MALFORMED}};
+    xrpl::Currency payCurrency;
+    if (!xrpl::toCurrency(
+            payCurrency, boost::json::value_to<std::string>(takerPays.at("currency"))
+        ))
+        return std::unexpected{Status{XrpldError::RpcSrcCurMalformed}};
 
-    ripple::Currency getCurrency;
-    if (!ripple::to_currency(getCurrency, boost::json::value_to<std::string>(takerGets["currency"])))
-        return std::unexpected{Status{RippledError::rpcDST_AMT_MALFORMED}};
+    xrpl::Currency getCurrency;
+    if (!xrpl::toCurrency(getCurrency, boost::json::value_to<std::string>(takerGets["currency"])))
+        return std::unexpected{Status{XrpldError::RpcDstAmtMalformed}};
 
-    ripple::AccountID payIssuer;
+    xrpl::AccountID payIssuer;
     if (takerPays.contains("issuer")) {
-        if (!takerPays.at("issuer").is_string())
-            return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "takerPaysIssuerNotString"}};
+        if (!takerPays.at("issuer").is_string()) {
+            return std::unexpected{
+                Status{XrpldError::RpcInvalidParams, "takerPaysIssuerNotString"}
+            };
+        }
 
-        if (!ripple::to_issuer(payIssuer, boost::json::value_to<std::string>(takerPays.at("issuer"))))
-            return std::unexpected{Status{RippledError::rpcSRC_ISR_MALFORMED}};
+        if (!xrpl::toIssuer(payIssuer, boost::json::value_to<std::string>(takerPays.at("issuer"))))
+            return std::unexpected{Status{XrpldError::RpcSrcIsrMalformed}};
 
-        if (payIssuer == ripple::noAccount())
-            return std::unexpected{Status{RippledError::rpcSRC_ISR_MALFORMED}};
+        if (payIssuer == xrpl::noAccount())
+            return std::unexpected{Status{XrpldError::RpcSrcIsrMalformed}};
     } else {
-        payIssuer = ripple::xrpAccount();
+        payIssuer = xrpl::xrpAccount();
     }
 
     if (isXRP(payCurrency) && !isXRP(payIssuer)) {
         return std::unexpected{Status{
-            RippledError::rpcSRC_ISR_MALFORMED, "Unneeded field 'taker_pays.issuer' for XRP currency specification."
+            XrpldError::RpcSrcIsrMalformed,
+            "Unneeded field 'taker_pays.issuer' for XRP currency specification."
         }};
     }
 
     if (!isXRP(payCurrency) && isXRP(payIssuer)) {
-        return std::unexpected{
-            Status{RippledError::rpcSRC_ISR_MALFORMED, "Invalid field 'taker_pays.issuer', expected non-XRP issuer."}
-        };
-    }
-
-    if ((!isXRP(payCurrency)) && (!takerPays.contains("issuer")))
-        return std::unexpected{Status{RippledError::rpcSRC_ISR_MALFORMED, "Missing non-XRP issuer."}};
-
-    ripple::AccountID getIssuer;
-
-    if (takerGets.contains("issuer")) {
-        if (!takerGets["issuer"].is_string())
-            return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "taker_gets.issuer should be string"}};
-
-        if (!ripple::to_issuer(getIssuer, boost::json::value_to<std::string>(takerGets.at("issuer")))) {
-            return std::unexpected{
-                Status{RippledError::rpcDST_ISR_MALFORMED, "Invalid field 'taker_gets.issuer', bad issuer."}
-            };
-        }
-
-        if (getIssuer == ripple::noAccount()) {
-            return std::unexpected{
-                Status{RippledError::rpcDST_ISR_MALFORMED, "Invalid field 'taker_gets.issuer', bad issuer account one."}
-            };
-        }
-    } else {
-        getIssuer = ripple::xrpAccount();
-    }
-
-    if (ripple::isXRP(getCurrency) && !ripple::isXRP(getIssuer)) {
         return std::unexpected{Status{
-            RippledError::rpcDST_ISR_MALFORMED, "Unneeded field 'taker_gets.issuer' for XRP currency specification."
+            XrpldError::RpcSrcIsrMalformed,
+            "Invalid field 'taker_pays.issuer', expected non-XRP issuer."
         }};
     }
 
-    if (!ripple::isXRP(getCurrency) && ripple::isXRP(getIssuer)) {
-        return std::unexpected{
-            Status{RippledError::rpcDST_ISR_MALFORMED, "Invalid field 'taker_gets.issuer', expected non-XRP issuer."}
-        };
+    if ((!isXRP(payCurrency)) && (!takerPays.contains("issuer"))) {
+        return std::unexpected{Status{XrpldError::RpcSrcIsrMalformed, "Missing non-XRP issuer."}};
+    }
+
+    xrpl::AccountID getIssuer;
+
+    if (takerGets.contains("issuer")) {
+        if (!takerGets["issuer"].is_string()) {
+            return std::unexpected{
+                Status{XrpldError::RpcInvalidParams, "taker_gets.issuer should be string"}
+            };
+        }
+
+        if (!xrpl::toIssuer(
+                getIssuer, boost::json::value_to<std::string>(takerGets.at("issuer"))
+            )) {
+            return std::unexpected{Status{
+                XrpldError::RpcDstIsrMalformed, "Invalid field 'taker_gets.issuer', bad issuer."
+            }};
+        }
+
+        if (getIssuer == xrpl::noAccount()) {
+            return std::unexpected{Status{
+                XrpldError::RpcDstIsrMalformed,
+                "Invalid field 'taker_gets.issuer', bad issuer account one."
+            }};
+        }
+    } else {
+        getIssuer = xrpl::xrpAccount();
+    }
+
+    if (xrpl::isXRP(getCurrency) && !xrpl::isXRP(getIssuer)) {
+        return std::unexpected{Status{
+            XrpldError::RpcDstIsrMalformed,
+            "Unneeded field 'taker_gets.issuer' for XRP currency specification."
+        }};
+    }
+
+    if (!xrpl::isXRP(getCurrency) && xrpl::isXRP(getIssuer)) {
+        return std::unexpected{Status{
+            XrpldError::RpcDstIsrMalformed,
+            "Invalid field 'taker_gets.issuer', expected non-XRP issuer."
+        }};
     }
 
     if (payCurrency == getCurrency && payIssuer == getIssuer)
-        return std::unexpected{Status{RippledError::rpcBAD_MARKET, "badMarket"}};
+        return std::unexpected{Status{XrpldError::RpcBadMarket}};
 
-    std::optional<ripple::uint256> domainID;
+    std::optional<xrpl::uint256> domainID;
     if (request.contains("domain")) {
-        ripple::uint256 dom;
+        xrpl::uint256 dom;
         if (!dom.parseHex(boost::json::value_to<std::string>(request.at("domain"))))
-            return std::unexpected{Status{RippledError::rpcDOMAIN_MALFORMED}};
+            return std::unexpected{Status{XrpldError::RpcDomainMalformed}};
         domainID = dom;
     }
 
-    return ripple::Book{{payCurrency, payIssuer}, {getCurrency, getIssuer}, domainID};
+    return xrpl::Book{
+        xrpl::Issue{payCurrency, payIssuer}, xrpl::Issue{getCurrency, getIssuer}, domainID
+    };
 }
 
-std::expected<ripple::AccountID, Status>
+std::expected<xrpl::AccountID, Status>
 parseTaker(boost::json::value const& taker)
 {
-    std::optional<ripple::AccountID> takerID = {};
+    std::optional<xrpl::AccountID> takerID = {};
     if (!taker.is_string())
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "takerNotString"}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "takerNotString"}};
 
     takerID = accountFromStringStrict(boost::json::value_to<std::string>(taker));
 
     if (!takerID)
-        return std::unexpected{Status{RippledError::rpcBAD_ISSUER, "invalidTakerAccount"}};
+        return std::unexpected{Status{XrpldError::RpcBadIssuer, "invalidTakerAccount"}};
     return *takerID;
 }
 
-ripple::Issue
+xrpl::Issue
 parseIssue(boost::json::object const& issue)
 {
-    Json::Value jv;
+    json::Value jv;
     if (issue.contains(JS(issuer)) && issue.at(JS(issuer)).is_string())
         jv["issuer"] = boost::json::value_to<std::string>(issue.at(JS(issuer)));
     if (issue.contains(JS(currency)) && issue.at(JS(currency)).is_string())
         jv["currency"] = boost::json::value_to<std::string>(issue.at(JS(currency)));
 
-    return ripple::issueFromJson(jv);
+    return xrpl::issueFromJson(jv);
 }
 
 bool
 specifiesCurrentOrClosedLedger(boost::json::object const& request)
 {
     if (request.contains("ledger_index")) {
-        auto indexValue = request.at("ledger_index");
+        auto const indexValue = request.at("ledger_index");
         if (indexValue.is_string()) {
             auto const index = boost::json::value_to<std::string>(indexValue);
             return index == "current" || index == "closed";
@@ -1518,17 +1735,19 @@ isAdminCmd(std::string const& method, boost::json::object const& request)
 {
     if (method == JS(ledger)) {
         auto const requestStr = boost::json::serialize(request);
-        Json::Value jv;
-        Json::Reader{}.parse(requestStr, jv);
-        // rippled considers string/non-zero int/non-empty array/ non-empty json as true.
-        // Use rippled's API asBool to get the same result.
-        // https://github.com/XRPLF/rippled/issues/5119
-        auto const isFieldSet = [&jv](auto const field) { return jv.isMember(field) and jv[field].asBool(); };
+        json::Value jv;
+        json::Reader{}.parse(requestStr, jv);
+        // xrpld considers string/non-zero int/non-empty array/ non-empty json as true.
+        // Use xrpld's API asBool to get the same result.
+        // https://github.com/XRPLF/xrpld/issues/5119
+        auto const isFieldSet = [&jv](auto const field) {
+            return jv.isMember(field) and jv[field].asBool();
+        };
 
         // According to doc
         // https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/ledger-methods/ledger,
-        // full/accounts/type are admin only, but type only works when full/accounts are set, so we don't need to check
-        // type.
+        // full/accounts/type are admin only, but type only works when full/accounts are set, so we
+        // don't need to check type.
         if (isFieldSet(JS(full)) or isFieldSet(JS(accounts)))
             return true;
     }
@@ -1538,18 +1757,18 @@ isAdminCmd(std::string const& method, boost::json::object const& request)
     return false;
 }
 
-std::expected<ripple::uint256, Status>
+std::expected<xrpl::uint256, Status>
 getNFTID(boost::json::object const& request)
 {
     if (!request.contains(JS(nft_id)))
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "missingTokenID"}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "missingTokenID"}};
 
     if (!request.at(JS(nft_id)).is_string())
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "tokenIDNotString"}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "tokenIDNotString"}};
 
-    ripple::uint256 tokenid;
+    xrpl::uint256 tokenid;
     if (!tokenid.parseHex(boost::json::value_to<std::string>(request.at(JS(nft_id)))))
-        return std::unexpected{Status{RippledError::rpcINVALID_PARAMS, "malformedTokenID"}};
+        return std::unexpected{Status{XrpldError::RpcInvalidParams, "malformedTokenID"}};
 
     return tokenid;
 }
@@ -1559,8 +1778,8 @@ toJsonWithBinaryTx(data::TransactionAndMetadata const& txnPlusMeta, std::uint32_
 {
     boost::json::object obj{};
     auto const metaKey = apiVersion > 1 ? JS(meta_blob) : JS(meta);
-    obj[metaKey] = ripple::strHex(txnPlusMeta.metadata);
-    obj[JS(tx_blob)] = ripple::strHex(txnPlusMeta.transaction);
+    obj[metaKey] = xrpl::strHex(txnPlusMeta.metadata);
+    obj[JS(tx_blob)] = xrpl::strHex(txnPlusMeta.transaction);
     return obj;
 }
 

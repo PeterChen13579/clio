@@ -1,30 +1,15 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2022, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "rpc/Errors.hpp"
+#include "util/NameGenerator.hpp"
 
 #include <boost/json/fwd.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/value_to.hpp>
 #include <gtest/gtest.h>
+#include <rpcspec/Errors.hpp>
+#include <rpcspec/backends/BoostJson.hpp>
 
 #include <cstdint>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -35,7 +20,12 @@ namespace {
 
 template <typename ErrorCodeType>
 void
-check(boost::json::object const& j, std::string_view error, ErrorCodeType errorCode, std::string_view errorMessage)
+check(
+    boost::json::object const& j,
+    std::string_view error,
+    ErrorCodeType errorCode,
+    std::string_view errorMessage
+)
 {
     EXPECT_TRUE(j.contains("error"));
     EXPECT_TRUE(j.contains("error_code"));
@@ -60,18 +50,18 @@ check(boost::json::object const& j, std::string_view error, ErrorCodeType errorC
 
 TEST(RPCErrorsTest, StatusAsBool)
 {
-    // Only rpcSUCCESS status should return false
-    EXPECT_FALSE(Status{RippledError::rpcSUCCESS});
+    // Only RpcSuccess status should return false
+    EXPECT_FALSE(Status{Status::kOK});
 
     // true should be returned for any error state, we just test a few
     CombinedError const errors[]{
-        RippledError::rpcINVALID_PARAMS,
-        RippledError::rpcUNKNOWN_COMMAND,
-        RippledError::rpcTOO_BUSY,
-        RippledError::rpcNO_NETWORK,
-        RippledError::rpcWRONG_NETWORK,
-        RippledError::rpcACT_MALFORMED,
-        RippledError::rpcBAD_MARKET,
+        XrpldError::RpcInvalidParams,
+        XrpldError::RpcUnknownCommand,
+        XrpldError::RpcTooBusy,
+        XrpldError::RpcNoNetwork,
+        XrpldError::RpcWrongNetwork,
+        XrpldError::RpcActMalformed,
+        XrpldError::RpcBadMarket,
         ClioError::RpcMalformedCurrency,
     };
 
@@ -81,44 +71,49 @@ TEST(RPCErrorsTest, StatusAsBool)
 
 TEST(RPCErrorsTest, StatusEquals)
 {
-    EXPECT_EQ(Status{RippledError::rpcUNKNOWN}, Status{RippledError::rpcUNKNOWN});
-    EXPECT_NE(Status{RippledError::rpcUNKNOWN}, Status{RippledError::rpcINTERNAL});
+    EXPECT_EQ(Status{XrpldError::RpcUnknown}, Status{XrpldError::RpcUnknown});
+    EXPECT_NE(Status{XrpldError::RpcUnknown}, Status{XrpldError::RpcInternal});
 }
 
 TEST(RPCErrorsTest, SuccessToJSON)
 {
-    auto const status = Status{RippledError::rpcSUCCESS};
-    check(makeError(status), "unknown", RippledError::rpcSUCCESS, "An unknown error code.");
+    auto const status = Status{Status::kOK};
+    check(makeError(status), "unknown", XrpldError::RpcSuccess, "An unknown error code.");
 }
 
-TEST(RPCErrorsTest, RippledErrorToJSON)
+TEST(RPCErrorsTest, XrpldErrorToJSON)
 {
-    auto const status = Status{RippledError::rpcINVALID_PARAMS};
-    check(makeError(status), "invalidParams", RippledError::rpcINVALID_PARAMS, "Invalid parameters.");
+    auto const status = Status{XrpldError::RpcInvalidParams};
+    check(makeError(status), "invalidParams", XrpldError::RpcInvalidParams, "Invalid parameters.");
 }
 
-TEST(RPCErrorsTest, RippledErrorFromStringToJSON)
+TEST(RPCErrorsTest, XrpldErrorFromStringToJSON)
 {
     auto const j = makeError(Status{"veryCustomError"});
     EXPECT_EQ(boost::json::value_to<std::string>(j.at("error")), "veryCustomError");
 }
 
-TEST(RPCErrorsTest, RippledErrorToJSONCustomMessage)
+TEST(RPCErrorsTest, XrpldErrorToJSONCustomMessage)
 {
-    auto const status = Status{RippledError::rpcINVALID_PARAMS, "custom"};
-    check(makeError(status), "invalidParams", RippledError::rpcINVALID_PARAMS, "custom");
+    auto const status = Status{XrpldError::RpcInvalidParams, "custom"};
+    check(makeError(status), "invalidParams", XrpldError::RpcInvalidParams, "custom");
 }
 
-TEST(RPCErrorsTest, RippledErrorToJSONCustomStrCodeAndMessage)
+TEST(RPCErrorsTest, XrpldErrorToJSONCustomStrCodeAndMessage)
 {
-    auto const status = Status{RippledError::rpcINVALID_PARAMS, "customCode", "customMessage"};
-    check(makeError(status), "customCode", RippledError::rpcINVALID_PARAMS, "customMessage");
+    auto const status = Status{XrpldError::RpcInvalidParams, "customCode", "customMessage"};
+    check(makeError(status), "customCode", XrpldError::RpcInvalidParams, "customMessage");
 }
 
 TEST(RPCErrorsTest, ClioErrorToJSON)
 {
     auto const status = Status{ClioError::RpcMalformedCurrency};
-    check(makeError(status), "malformedCurrency", ClioError::RpcMalformedCurrency, "Malformed currency.");
+    check(
+        makeError(status),
+        "malformedCurrency",
+        ClioError::RpcMalformedCurrency,
+        "Malformed currency."
+    );
 }
 
 TEST(RPCErrorsTest, ClioErrorToJSONCustomMessage)
@@ -133,13 +128,41 @@ TEST(RPCErrorsTest, ClioErrorToJSONCustomStrCodeAndMessage)
     check(makeError(status), "customCode", ClioError::RpcMalformedCurrency, "customMessage");
 }
 
+TEST(RPCErrorsTest, ForwardingErrorsToJSON)
+{
+    check(
+        makeError(Status{ClioError::RpcForwardingConnectionError}),
+        "connectionError",
+        ClioError::RpcForwardingConnectionError,
+        "Couldn't connect to xrpld."
+    );
+    check(
+        makeError(Status{ClioError::RpcForwardingRequestError}),
+        "requestError",
+        ClioError::RpcForwardingRequestError,
+        "Error sending request to xrpld."
+    );
+    check(
+        makeError(Status{ClioError::RpcForwardingTimeout}),
+        "timeout",
+        ClioError::RpcForwardingTimeout,
+        "Request to xrpld timed out."
+    );
+    check(
+        makeError(Status{ClioError::RpcForwardingInvalidResponse}),
+        "invalidResponse",
+        ClioError::RpcForwardingInvalidResponse,
+        "Xrpld returned an invalid response."
+    );
+}
+
 TEST(RPCErrorsTest, InvalidClioErrorToJSON)
 {
     EXPECT_ANY_THROW((void)makeError(static_cast<ClioError>(999999)));
 }
 
 struct WarningCodeTestBundle {
-    std::string name;
+    std::string testName;
     WarningCode code;
     std::string message;
 };
@@ -154,11 +177,20 @@ INSTANTIATE_TEST_SUITE_P(
         WarningCodeTestBundle{
             "Clio",
             WarningCode::WarnRpcClio,
-            "This is a clio server. clio only serves validated data. If you want to talk to rippled, include "
+            "This is a clio server. clio only serves validated data. If you want to talk to "
+            "xrpld, include "
             "'ledger_index':'current' in your request"
         },
-        WarningCodeTestBundle{"Outdated", WarningCode::WarnRpcOutdated, "This server may be out of date"},
-        WarningCodeTestBundle{"RateLimit", WarningCode::WarnRpcRateLimit, "You are about to be rate limited"},
+        WarningCodeTestBundle{
+            "Outdated",
+            WarningCode::WarnRpcOutdated,
+            "This server may be out of date"
+        },
+        WarningCodeTestBundle{
+            "RateLimit",
+            WarningCode::WarnRpcRateLimit,
+            "You are about to be rate limited"
+        },
         WarningCodeTestBundle{
             "Deprecated",
             WarningCode::WarnRpcDeprecated,
@@ -166,7 +198,7 @@ INSTANTIATE_TEST_SUITE_P(
             "https://xrpl.org/docs/references/http-websocket-apis/ and update your request."
         }
     ),
-    [](testing::TestParamInfo<WarningCodeTestBundle> const& info) { return info.param.name; }
+    tests::util::kNameGenerator
 );
 
 TEST_P(WarningCodeTest, WarningToJSON)
@@ -184,8 +216,79 @@ TEST_P(WarningCodeTest, WarningToJSON)
 
 TEST(RPCErrorsTest, InvalidWarningToJSON)
 {
-    auto notSanitizedMakeWarning = []() __attribute__((no_sanitize("undefined"))) {
-        return makeWarning(static_cast<WarningCode>(999999));
-    };
-    EXPECT_ANY_THROW((void)notSanitizedMakeWarning());
+    // Not an enumerator, but within the range of values of WarningCode, so the cast is defined
+    EXPECT_ANY_THROW((void)makeWarning(static_cast<WarningCode>(2000)));
 }
+
+struct StatusStreamTestBundle {
+    std::string testName;
+    rpc::Status status;
+    std::string expectedOutput;
+};
+
+struct RPCErrorsStatusStreamTest : public ::testing::TestWithParam<StatusStreamTestBundle> {
+protected:
+    std::ostringstream oss_;
+};
+
+TEST_P(RPCErrorsStatusStreamTest, StatusStreamOperator)
+{
+    auto const param = GetParam();
+    oss_ << param.status;
+    EXPECT_EQ(oss_.str(), param.expectedOutput);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    RPCErrorsTest,
+    RPCErrorsStatusStreamTest,
+    testing::Values(
+        StatusStreamTestBundle{
+            .testName = "EmptyStatus",
+            .status = Status{},
+            .expectedOutput = "Code: 0, Message: An unknown error code."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithXrpldError",
+            .status = Status{XrpldError::RpcSuccess},
+            .expectedOutput = "Code: 0, Message: An unknown error code."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithClioError",
+            .status = Status{ClioError::RpcParamsUnparsable},
+            .expectedOutput =
+                "Code: 6004, Message: Params must be an array holding exactly one object."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithCodeAndExtraInfo",
+            .status = Status{ClioError::RpcForwardingConnectionError, ExtraInfo{}},
+            .expectedOutput = "Code: 7000, Message: Couldn't connect to xrpld., Extra Info: {}"
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithMessage",
+            .status = Status{"test message."},
+            .expectedOutput = "Code: -1, Message: test message."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithXrpldErrorAndMessage",
+            .status = Status{XrpldError::RpcSuccess, "test message."},
+            .expectedOutput = "Code: 0, Message: test message."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithClioErrorAndMessage",
+            .status = Status{ClioError::RpcParamsUnparsable, "Missing params array."},
+            .expectedOutput = "Code: 6004, Message: Missing params array."
+        },
+        StatusStreamTestBundle{
+            .testName = "StatusWithCodeErrorMessage",
+            .status =
+                Status{
+                    ClioError::RpcForwardingInvalidResponse,
+                    "invalidResponse",
+                    "Xrpld returned an invalid response."
+                },
+            .expectedOutput =
+                "Code: 7003, Error: invalidResponse, Message: Xrpld returned an invalid response."
+        }
+    ),
+    tests::util::kNameGenerator
+);

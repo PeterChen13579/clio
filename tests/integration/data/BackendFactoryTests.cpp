@@ -1,22 +1,3 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "data/BackendFactory.hpp"
 #include "data/LedgerCache.hpp"
 #include "data/cassandra/Handle.hpp"
@@ -30,7 +11,7 @@
 
 #include <TestGlobals.hpp>
 #include <boost/json/parse.hpp>
-#include <fmt/core.h>
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -43,41 +24,71 @@
 using namespace util::config;
 
 struct BackendCassandraFactoryTest : SyncAsioContextTest, util::prometheus::WithPrometheus {
-    static constexpr auto kKEYSPACE = "factory_test";
+    static constexpr auto kKeyspace = "factory_test";
+    static constexpr auto kProvider = "cassandra";
 
 protected:
     ClioConfigDefinition cfg_{
         {"database.type", ConfigValue{ConfigType::String}.defaultValue("cassandra")},
-        {"database.cassandra.contact_points",
-         ConfigValue{ConfigType::String}.defaultValue(TestGlobals::instance().backendHost)},
+        {
+            "database.cassandra.contact_points",
+            ConfigValue{ConfigType::String}.defaultValue(TestGlobals::instance().backendHost),
+        },
         {"database.cassandra.secure_connect_bundle", ConfigValue{ConfigType::String}.optional()},
         {"database.cassandra.port", ConfigValue{ConfigType::Integer}.optional()},
-        {"database.cassandra.keyspace", ConfigValue{ConfigType::String}.defaultValue(kKEYSPACE)},
+        {"database.cassandra.keyspace", ConfigValue{ConfigType::String}.defaultValue(kKeyspace)},
+        {"database.cassandra.provider", ConfigValue{ConfigType::String}.defaultValue(kProvider)},
         {"database.cassandra.replication_factor", ConfigValue{ConfigType::Integer}.defaultValue(1)},
         {"database.cassandra.table_prefix", ConfigValue{ConfigType::String}.optional()},
-        {"database.cassandra.max_write_requests_outstanding", ConfigValue{ConfigType::Integer}.defaultValue(10'000)},
-        {"database.cassandra.max_read_requests_outstanding", ConfigValue{ConfigType::Integer}.defaultValue(100'000)},
-        {"database.cassandra.threads",
-         ConfigValue{ConfigType::Integer}.defaultValue(static_cast<uint32_t>(std::thread::hardware_concurrency()))},
-        {"database.cassandra.core_connections_per_host", ConfigValue{ConfigType::Integer}.defaultValue(1)},
+        {
+            "database.cassandra.max_write_requests_outstanding",
+            ConfigValue{ConfigType::Integer}.defaultValue(10'000),
+        },
+        {
+            "database.cassandra.max_read_requests_outstanding",
+            ConfigValue{ConfigType::Integer}.defaultValue(100'000),
+        },
+        {
+            "database.cassandra.threads",
+            ConfigValue{ConfigType::Integer}.defaultValue(
+                static_cast<uint32_t>(std::thread::hardware_concurrency())
+            ),
+        },
+        {
+            "database.cassandra.core_connections_per_host",
+            ConfigValue{ConfigType::Integer}.defaultValue(1),
+        },
         {"database.cassandra.queue_size_io", ConfigValue{ConfigType::Integer}.optional()},
         {"database.cassandra.write_batch_size", ConfigValue{ConfigType::Integer}.defaultValue(20)},
-        {"database.cassandra.connect_timeout", ConfigValue{ConfigType::Integer}.defaultValue(1).optional()},
-        {"database.cassandra.request_timeout", ConfigValue{ConfigType::Integer}.optional()},
+        {
+            "database.cassandra.connect_timeout",
+            ConfigValue{ConfigType::Integer}.defaultValue(1).optional(),
+        },
+        {
+            "database.cassandra.initial_request_retry_delay",
+            ConfigValue{ConfigType::Double}.defaultValue(0.5),
+        },
+        {
+            "database.cassandra.max_request_retry_delay",
+            ConfigValue{ConfigType::Double}.defaultValue(5.0),
+        },
+        {"database.cassandra.request_timeout", ConfigValue{ConfigType::Double}.optional()},
         {"database.cassandra.username", ConfigValue{ConfigType::String}.optional()},
         {"database.cassandra.password", ConfigValue{ConfigType::String}.optional()},
         {"database.cassandra.certfile", ConfigValue{ConfigType::String}.optional()},
 
-        {"read_only", ConfigValue{ConfigType::Boolean}.defaultValue(false)}
+        {"read_only", ConfigValue{ConfigType::Boolean}.defaultValue(false)},
     };
 
     void
     useConfig(std::string config)
     {
-        auto jsonConfig = boost::json::parse(config).as_object();
+        auto const jsonConfig = boost::json::parse(config).as_object();
         auto const parseErrors = cfg_.parse(ConfigFileJson{jsonConfig});
         if (parseErrors) {
-            std::ranges::for_each(*parseErrors, [](auto const& error) { std::cout << error.error << std::endl; });
+            std::ranges::for_each(*parseErrors, [](auto const& error) {
+                std::cout << error.error << std::endl;
+            });
             FAIL() << "Failed to parse config";
         }
     }
@@ -90,7 +101,7 @@ public:
         // drop the keyspace for next test
         data::cassandra::Handle const handle{TestGlobals::instance().backendHost};
         EXPECT_TRUE(handle.connect());
-        handle.execute("DROP KEYSPACE " + std::string{kKEYSPACE});
+        EXPECT_TRUE(handle.execute("DROP KEYSPACE IF EXISTS " + std::string{kKeyspace}));
     }
 };
 
@@ -107,7 +118,7 @@ TEST_F(BackendCassandraFactoryTest, CreateCassandraBackendDBDisconnect)
         {"database": {
             "type": "cassandra",
             "cassandra": {
-                "contact_points": "127.0.0.2"
+                "contact_points": "128.0.2.1"
             }
         }}
     )JSON");
@@ -120,7 +131,7 @@ TEST_F(BackendCassandraFactoryTestWithDB, CreateCassandraBackend)
 {
     {
         auto cache = data::LedgerCache{};
-        auto backend = data::makeBackend(cfg_, cache);
+        auto const backend = data::makeBackend(cfg_, cache);
         EXPECT_TRUE(backend);
 
         // empty db does not have ledger range
@@ -129,17 +140,28 @@ TEST_F(BackendCassandraFactoryTestWithDB, CreateCassandraBackend)
         // insert range table
         data::cassandra::Handle const handle{TestGlobals::instance().backendHost};
         EXPECT_TRUE(handle.connect());
-        handle.execute(fmt::format("INSERT INTO {}.ledger_range (is_latest, sequence) VALUES (False, 100)", kKEYSPACE));
-        handle.execute(fmt::format("INSERT INTO {}.ledger_range (is_latest, sequence) VALUES (True, 500)", kKEYSPACE));
+        EXPECT_TRUE(handle.execute(
+            fmt::format(
+                "INSERT INTO {}.ledger_range (is_latest, sequence) VALUES (False, 100)", kKeyspace
+            )
+        ));
+        EXPECT_TRUE(handle.execute(
+            fmt::format(
+                "INSERT INTO {}.ledger_range (is_latest, sequence) VALUES (True, 500)", kKeyspace
+            )
+        ));
     }
 
     {
         auto cache = data::LedgerCache{};
-        auto backend = data::makeBackend(cfg_, cache);
+        auto const backend = data::makeBackend(cfg_, cache);
         EXPECT_TRUE(backend);
 
         auto const range = backend->fetchLedgerRange();
+        ASSERT_TRUE(range.has_value());
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         EXPECT_EQ(range->minSequence, 100);
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         EXPECT_EQ(range->maxSequence, 500);
     }
 }
@@ -154,7 +176,9 @@ TEST_F(BackendCassandraFactoryTestWithDB, CreateCassandraBackendReadOnlyWithEmpt
 TEST_F(BackendCassandraFactoryTestWithDB, CreateCassandraBackendReadOnlyWithDBReady)
 {
     auto cfgReadOnly = cfg_;
-    ASSERT_FALSE(cfgReadOnly.parse(ConfigFileJson{boost::json::parse(R"JSON( {"read_only": true} )JSON").as_object()}));
+    ASSERT_FALSE(cfgReadOnly.parse(
+        ConfigFileJson{boost::json::parse(R"JSON( {"read_only": true} )JSON").as_object()}
+    ));
 
     auto cache = data::LedgerCache{};
     EXPECT_TRUE(data::makeBackend(cfg_, cache));

@@ -1,42 +1,20 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2023, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #pragma once
 
 #include "data/BackendInterface.hpp"
-#include "rpc/JS.hpp"
-#include "rpc/common/Checkers.hpp"
-#include "rpc/common/Modifiers.hpp"
-#include "rpc/common/Specs.hpp"
+#include "rpc/common/SpecBackend.hpp"
 #include "rpc/common/Types.hpp"
-#include "rpc/common/Validators.hpp"
 
 #include <boost/json/conversion.hpp>
 #include <boost/json/value.hpp>
+#include <rpcspec/handlers/account_offers/Types.hpp>
 #include <xrpl/protocol/STAmount.h>
 #include <xrpl/protocol/STLedgerEntry.h>
-#include <xrpl/protocol/jss.h>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rpc {
@@ -46,50 +24,51 @@ namespace rpc {
  *
  * For more details see: https://xrpl.org/account_offers.html
  */
-class AccountOffersHandler {
+class AccountOffersHandler : public rpc::HandlerFor<rpc::spec::handlers::account_offers::Input> {
     std::shared_ptr<BackendInterface> sharedPtrBackend_;
 
 public:
-    static constexpr auto kLIMIT_MIN = 10;
-    static constexpr auto kLIMIT_MAX = 400;
-    static constexpr auto kLIMIT_DEFAULT = 200;
+    /**
+     * @brief Minimum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMin = rpc::spec::handlers::account_offers::kLimitMin;
+    /**
+     * @brief Maximum accepted value for the `limit` request field
+     */
+    static constexpr auto kLimitMax = rpc::spec::handlers::account_offers::kLimitMax;
+    /**
+     * @brief Value of `limit` used when the request does not specify one
+     */
+    static constexpr auto kLimitDefault = rpc::spec::handlers::account_offers::kLimitDefault;
 
     /**
      * @brief A struct to hold data for one offer response
      */
     struct Offer {
-        uint32_t flags{};
-        uint32_t seq{};
-        ripple::STAmount takerGets;
-        ripple::STAmount takerPays;
-        std::string quality;
-        std::optional<uint32_t> expiration;
+        uint32_t flags{};          ///< Flags set on the offer
+        uint32_t seq{};            ///< Sequence number of the transaction that created the offer
+        xrpl::STAmount takerGets;  ///< Amount the offer creator is selling
+        xrpl::STAmount takerPays;  ///< Amount the offer creator wants in return
+        std::string quality;       ///< Exchange rate of the offer (takerPays / takerGets)
+        std::optional<uint32_t> expiration;  ///< Time after which the offer is no longer active
     };
 
     /**
      * @brief A struct to hold the output data of the command
      */
     struct Output {
-        std::string account;
-        std::string ledgerHash;
-        uint32_t ledgerIndex{};
-        std::vector<Offer> offers;
-        std::optional<std::string> marker;
+        std::string account;                ///< The account whose offers are returned
+        std::string ledgerHash;             ///< Hash of the ledger used for the request
+        uint32_t ledgerIndex{};             ///< Sequence of the ledger used for the request
+        std::vector<Offer> offers;          ///< Offers owned by the account
+        std::optional<std::string> marker;  ///< Pagination marker to resume from, if more results
         // validated should be sent via framework
-        bool validated = true;
+        bool validated = true;  ///< Whether the ledger is validated
     };
 
     /**
-     * @brief A struct to hold the input data for the command
+     * @brief The result type of the command: the Output on success or an error Status
      */
-    struct Input {
-        std::string account;
-        std::optional<std::string> ledgerHash;
-        std::optional<uint32_t> ledgerIndex;
-        uint32_t limit = kLIMIT_DEFAULT;
-        std::optional<std::string> marker;
-    };
-
     using Result = HandlerReturnType<Output>;
 
     /**
@@ -97,34 +76,9 @@ public:
      *
      * @param sharedPtrBackend The backend to use
      */
-    AccountOffersHandler(std::shared_ptr<BackendInterface> const& sharedPtrBackend)
-        : sharedPtrBackend_(sharedPtrBackend)
+    AccountOffersHandler(std::shared_ptr<BackendInterface> sharedPtrBackend)
+        : sharedPtrBackend_(std::move(sharedPtrBackend))
     {
-    }
-
-    /**
-     * @brief Returns the API specification for the command
-     *
-     * @param apiVersion The api version to return the spec for
-     * @return The spec for the given apiVersion
-     */
-    static RpcSpecConstRef
-    spec([[maybe_unused]] uint32_t apiVersion)
-    {
-        static auto const kRPC_SPEC = RpcSpec{
-            {JS(account), validation::Required{}, validation::CustomValidators::accountValidator},
-            {JS(ledger_hash), validation::CustomValidators::uint256HexStringValidator},
-            {JS(ledger_index), validation::CustomValidators::ledgerIndexValidator},
-            {JS(marker), validation::CustomValidators::accountMarkerValidator},
-            {JS(limit),
-             validation::Type<uint32_t>{},
-             validation::Min(1u),
-             modifiers::Clamp<int32_t>{kLIMIT_MIN, kLIMIT_MAX}},
-            {JS(ledger), check::Deprecated{}},
-            {JS(strict), check::Deprecated{}},
-        };
-
-        return kRPC_SPEC;
     }
 
     /**
@@ -134,12 +88,12 @@ public:
      * @param ctx The context of the request
      * @return The result of the operation
      */
-    Result
-    process(Input input, Context const& ctx) const;
+    [[nodiscard]] Result
+    process(Input const& input, Context const& ctx) const;
 
 private:
     static void
-    addOffer(std::vector<Offer>& offers, ripple::SLE const& offerSle);
+    addOffer(std::vector<Offer>& offers, xrpl::SLE const& offerSle);
 
     /**
      * @brief Convert the Output to a JSON object
@@ -149,15 +103,6 @@ private:
      */
     friend void
     tag_invoke(boost::json::value_from_tag, boost::json::value& jv, Output const& output);
-
-    /**
-     * @brief Convert a JSON object to Input type
-     *
-     * @param jv The JSON object to convert
-     * @return Input parsed from the JSON object
-     */
-    friend Input
-    tag_invoke(boost::json::value_to_tag<Input>, boost::json::value const& jv);
 
     /**
      * @brief Convert the Offer to a JSON object

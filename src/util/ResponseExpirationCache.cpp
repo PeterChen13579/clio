@@ -1,46 +1,44 @@
-//------------------------------------------------------------------------------
-/*
-    This file is part of clio: https://github.com/XRPLF/clio
-    Copyright (c) 2024, the clio developers.
-
-    Permission to use, copy, modify, and distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE  SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH  REGARD  TO  THIS  SOFTWARE  INCLUDING  ALL  IMPLIED  WARRANTIES  OF
-    MERCHANTABILITY  AND  FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY  SPECIAL,  DIRECT,  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER  RESULTING  FROM  LOSS  OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION  OF  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-*/
-//==============================================================================
-
 #include "util/ResponseExpirationCache.hpp"
 
 #include "util/Assert.hpp"
 
-#include <boost/asio/spawn.hpp>
 #include <boost/json/object.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
-#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <string>
-#include <unordered_set>
+#include <string_view>
 #include <utility>
 
 namespace util {
 
-ResponseExpirationCache::ResponseExpirationCache(
-    std::chrono::steady_clock::duration cacheTimeout,
-    std::unordered_set<std::string> const& cmds
-)
-    : cacheTimeout_(cacheTimeout)
+void
+ResponseExpirationCache::Entry::put(boost::json::object response)
 {
-    for (auto const& command : cmds) {
-        cache_.emplace(command, std::make_unique<CacheEntry>());
-    }
+    response_ = std::move(response);
+    lastUpdated_ = std::chrono::steady_clock::now();
+}
+
+std::optional<boost::json::object>
+ResponseExpirationCache::Entry::get() const
+{
+    return response_;
+}
+
+std::chrono::steady_clock::time_point
+ResponseExpirationCache::Entry::lastUpdated() const
+{
+    return lastUpdated_;
+}
+
+void
+ResponseExpirationCache::Entry::invalidate()
+{
+    response_.reset();
 }
 
 bool
@@ -49,41 +47,70 @@ ResponseExpirationCache::shouldCache(std::string const& cmd)
     return cache_.contains(cmd);
 }
 
-std::expected<boost::json::object, ResponseExpirationCache::Error>
-ResponseExpirationCache::getOrUpdate(
-    boost::asio::yield_context yield,
+bool
+ResponseExpirationCache::isBareRequest(boost::json::object const& request)
+{
+    // Keys that identify the command or are safe to ignore for caching purposes.
+    //
+    // "command" and "method" merely name the RPC command — they do not affect response content.
+    //
+    // "id" is safe to ignore because the web layer re-applies the current request's id to the
+    // response AFTER the cache lookup (see src/web/RPCServerHandler.hpp), so a cached body never
+    // leaks a stale id back to the client.  Ignoring "id" is also necessary for WebSocket
+    // requests, which almost always carry an id and would otherwise never benefit from caching.
+    //
+    // "api_version" is intentionally NOT in this ignore-set: it can change the response body
+    // content (not just an echoed field), so requests carrying it must bypass the cache entirely.
+    static constexpr auto kIgnoredKeys =
+        std::to_array<std::string_view>({"command", "method", "id"});
+
+    return std::ranges::all_of(request, [](auto const& kv) {
+        return std::ranges::contains(kIgnoredKeys, std::string_view{kv.key()});
+    });
+}
+
+std::optional<boost::json::object>
+ResponseExpirationCache::get(std::string const& cmd, boost::json::object const& request) const
+{
+    if (not isBareRequest(request))
+        return std::nullopt;
+
+    auto const it = cache_.find(cmd);
+    if (it == cache_.end())
+        return std::nullopt;
+
+    auto const& entry = it->second.lock<std::shared_lock>();
+    if (std::chrono::steady_clock::now() - entry->lastUpdated() > cacheTimeout_)
+        return std::nullopt;
+
+    return entry->get();
+}
+
+void
+ResponseExpirationCache::put(
     std::string const& cmd,
-    Updater updater,
-    Verifier verifier
+    boost::json::object const& request,
+    boost::json::object const& response
 )
 {
-    auto it = cache_.find(cmd);
-    ASSERT(it != cache_.end(), "Can't get a value which is not in the cache");
+    if (not isBareRequest(request))
+        return;
 
-    auto& entry = it->second;
-    {
-        auto result = entry->asyncGet(yield, updater, verifier);
-        if (not result.has_value()) {
-            return std::unexpected{std::move(result).error()};
-        }
-        if (std::chrono::steady_clock::now() - result->lastUpdated < cacheTimeout_) {
-            return std::move(result)->response;
-        }
-    }
+    if (not shouldCache(cmd))
+        return;
 
-    // Force update due to cache timeout
-    auto result = entry->update(yield, std::move(updater), std::move(verifier));
-    if (not result.has_value()) {
-        return std::unexpected{std::move(result).error()};
-    }
-    return std::move(result)->response;
+    ASSERT(cache_.contains(cmd), "Command is not in the cache: {}", cmd);
+
+    auto entry = cache_[cmd].lock<std::unique_lock>();
+    entry->put(response);
 }
 
 void
 ResponseExpirationCache::invalidate()
 {
     for (auto& [_, entry] : cache_) {
-        entry->invalidate();
+        auto entryLock = entry.lock<std::unique_lock>();
+        entryLock->invalidate();
     }
 }
 
