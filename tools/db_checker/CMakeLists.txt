@@ -1,4 +1,10 @@
-set(go_files main.go transaction.go ledgerhash.go states.go)
+set(go_files
+    main.go
+    transaction.go
+    ledgerhash.go
+    states.go
+    report.go
+)
 
 set(cgo_deps SHAMap)
 

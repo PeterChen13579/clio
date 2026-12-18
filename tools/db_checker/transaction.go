@@ -37,9 +37,11 @@ func TraverseTxHashFromDB(session *gocql.Session, ledgerIndex uint64, skipSha bo
 		err := session.Query(`select transaction,metadata from transactions where hash = ?`,
 			hash).Scan(&tx, &metadata)
 		if err != nil {
+			statTxRead.record(false, ledgerIndex)
 			log.Printf("Error: Transactions reading %x %v", hash, err)
 			continue
 		}
+		statTxRead.record(true, ledgerIndex)
 		if !skipSha {
 			ptrTxMap.AddTxItem(tx, uint32(len(tx)), metadata, uint32(len(metadata)))
 		}
@@ -71,18 +73,23 @@ func TraverseTxHashFromDB(session *gocql.Session, ledgerIndex uint64, skipSha bo
 		}
 
 		allIndexes := append(append(createdIndexes, deletedIndexes...), updatedIndexes...)
+		checkedIndexes := make(map[[32]byte]bool)
 		for _, index := range allIndexes {
-			if _, ok := notExistIndexes[[32]byte(index)]; !ok {
+			if _, ok := notExistIndexes[[32]byte(index)]; !ok && !checkedIndexes[[32]byte(index)] {
+				checkedIndexes[[32]byte(index)] = true
 				var result []byte
 				err := session.Query(`select key from diff where seq = ? and key = ?`, ledgerIndex, index).Scan(&result)
 
 				if err != nil {
 					// If the error is gocql.ErrNotFound, it means the row doesn't exist.
 					if err == gocql.ErrNotFound {
+						statDiff.record(false, ledgerIndex)
 						log.Printf("Error: diff not found for index %x in ledger %d\n", index, ledgerIndex)
 					} else {
 						log.Fatalf("Error: %v diff reading ledger %d index %x", err, ledgerIndex, index)
 					}
+				} else {
+					statDiff.record(true, ledgerIndex)
 				}
 			}
 		}
@@ -97,21 +104,23 @@ func TraverseTxHashFromDB(session *gocql.Session, ledgerIndex uint64, skipSha bo
 }
 
 func checkDiff(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []byte) utils.Diffs {
-	const MAX_ITEM = 100
+	const MAX_ITEM = 2000
 	diffData := utils.GetDiffs(tx, uint32(len(tx)), metadata, uint32(len(metadata)), MAX_ITEM)
 	if len(diffData.CreatedIndexes) == MAX_ITEM || len(diffData.DeletedIndexes) == MAX_ITEM || len(diffData.UpdatedIndexes) == MAX_ITEM {
-		log.Printf("Error: too many diffs in tx from ledger %d", ledgerIndex)
+		truncatedTxs.Add(1)
+		log.Printf("Warning: more than %d affected nodes in a tx from ledger %d, only the first %d were checked", MAX_ITEM, ledgerIndex, MAX_ITEM)
 	}
 	return diffData
 }
 
 func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []byte, fixUri bool) {
 	// It may have multiple nft tx in one transaction, eg cancel offers
-	const MAX_ITEM = 100
+	const MAX_ITEM = 1000
 	nftTxData, nftData := utils.GetNFT(tx, uint32(len(tx)), metadata, uint32(len(metadata)), MAX_ITEM)
 
 	if len(nftTxData) == MAX_ITEM {
-		log.Printf("Error: too many NFT tx in ledger %d\n", ledgerIndex)
+		truncatedTxs.Add(1)
+		log.Printf("Warning: more than %d NFT rows in a tx from ledger %d, only the first %d were checked\n", MAX_ITEM, ledgerIndex, MAX_ITEM)
 	}
 
 	//nf_token_transactions
@@ -122,10 +131,13 @@ func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []
 		if err != nil {
 			// If the error is gocql.ErrNotFound, it means the row doesn't exist.
 			if err == gocql.ErrNotFound {
+				statNFTTx.record(false, ledgerIndex)
 				log.Printf("Error: nf_token_transactions not found for nft %x ledger %d txId %d\n", nft.TokenId, ledgerIndex, nft.TxIdx)
 			} else {
 				log.Fatalf("Error: %v nf_token_transactions reading %x ledger %d txId %d", err, nft.TokenId, ledgerIndex, nft.TxIdx)
 			}
+		} else {
+			statNFTTx.record(true, ledgerIndex)
 		}
 	}
 
@@ -136,10 +148,13 @@ func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []
 
 		if err != nil {
 			if err == gocql.ErrNotFound {
+				statNFT.record(false, ledgerIndex)
 				log.Printf("Error: nf_tokens not found for nft %x ledger %d\n", nft.TokenId, ledgerIndex)
 			} else {
 				log.Fatalf("Error: %v nf_tokens reading %x ledger %d", err, nft.TokenId, ledgerIndex)
 			}
+		} else {
+			statNFT.record(true, ledgerIndex)
 		}
 
 		// --- nf_token_uris and issuer_nf_tokens_v2 checks ---
@@ -149,6 +164,7 @@ func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []
 
 			if err != nil {
 				if err == gocql.ErrNotFound {
+					statNFTURI.record(false, ledgerIndex)
 					log.Printf("Error: nf_token_uris not found for nft %x ledger %d\n", nft.TokenId, ledgerIndex)
 
 					if fixUri {
@@ -168,6 +184,8 @@ func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []
 				} else {
 					log.Fatalf("Error: %v nf_token_uris reading %x ledger %d", err, nft.TokenId, ledgerIndex)
 				}
+			} else {
+				statNFTURI.record(true, ledgerIndex)
 			}
 
 			// --- issuer_nf_tokens_v2 check ---
@@ -176,20 +194,24 @@ func checkNFT(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []
 
 			if err != nil {
 				if err == gocql.ErrNotFound {
+					statIssuer.record(false, ledgerIndex)
 					log.Printf("Error: issuer_nf_tokens_v2 not found for issuer %x taxon %d token_id %x\n", nft.Issuer, nft.Taxon, nft.TokenId)
 				} else {
 					log.Fatalf("Error: %v issuer_nf_tokens_v2 reading issuer %x taxon %d token_id %x", err, nft.Issuer, nft.Taxon, nft.TokenId)
 				}
+			} else {
+				statIssuer.record(true, ledgerIndex)
 			}
 		}
 	}
 }
 
 func checkAccountTx(session *gocql.Session, ledgerIndex uint64, tx []byte, metadata []byte) {
-	const MAX_ACCOUNTS = 1000
+	const MAX_ACCOUNTS = 5000
 	accounts, txIdx := utils.GetAffectAccountsFromTx(tx, uint32(len(tx)), metadata, uint32(len(metadata)), MAX_ACCOUNTS)
 	if len(accounts) == MAX_ACCOUNTS {
-		log.Printf("Error: too many accounts in ledger %d tx %d\n", ledgerIndex, txIdx)
+		truncatedTxs.Add(1)
+		log.Printf("Warning: more than %d accounts in ledger %d tx %d, only the first %d were checked\n", MAX_ACCOUNTS, ledgerIndex, txIdx, MAX_ACCOUNTS)
 	}
 	for _, account := range accounts {
 		var result []byte
@@ -198,11 +220,14 @@ func checkAccountTx(session *gocql.Session, ledgerIndex uint64, tx []byte, metad
 		if err != nil {
 			// Check for the specific "not found" error.
 			if err == gocql.ErrNotFound {
+				statAcctTx.record(false, ledgerIndex)
 				log.Printf("Error: account_tx not found for account %x ledger %d txId %d\n", account, ledgerIndex, txIdx)
 			} else {
 				// Any other error is a fatal problem with the database connection or query.
 				log.Fatalf("Error: %v account_tx reading %x ledger %d txId %d", err, account, ledgerIndex, txIdx)
 			}
+		} else {
+			statAcctTx.record(true, ledgerIndex)
 		}
 	}
 }
@@ -224,7 +249,6 @@ func getHashesFromLedgerHeader(session *gocql.Session, ledgerIndex uint64) (stri
 
 func checkingTransactionsFromLedger(session *gocql.Session, startLedgerIndex uint64, endLedgerIndex uint64, step int, skipSHA bool, skipAccount bool, skipNFT bool, fixNFTUri bool, skipDiff bool) uint64 {
 	ledgerIndex := endLedgerIndex
-	var mismatch uint64 = 0
 
 	for ledgerIndex >= startLedgerIndex {
 		thisStep := min(step, int(ledgerIndex-startLedgerIndex+1))
@@ -238,8 +262,9 @@ func checkingTransactionsFromLedger(session *gocql.Session, startLedgerIndex uin
 
 				if !skipSHA {
 					_, txHash := getHashesFromLedgerHeader(session, seq)
-					if txHash != txHashFromDB {
-						mismatch++
+					correct := txHash != "" && txHash == txHashFromDB
+					statTxHash.record(correct, seq)
+					if !correct {
 						log.Printf("Error: Tx hash mismatch for ledger %d: %s != %s\n", seq, txHash, txHashFromDB)
 					} else {
 						log.Printf("Tx hash for ledger %d is correct: %s\n", seq, txHash)
@@ -254,5 +279,5 @@ func checkingTransactionsFromLedger(session *gocql.Session, startLedgerIndex uin
 		ledgerIndex -= uint64(thisStep)
 	}
 
-	return mismatch
+	return statTxHash.wrong.Load()
 }

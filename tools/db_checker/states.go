@@ -178,7 +178,9 @@ func checkingStatesFromLedger(session *gocql.Session, startLedgerIndex uint64, e
 		statesMap.Free()
 		ledgerHashFromHeader, _ := getHashesFromLedgerHeader(session, ledgerIndex)
 
-		if ledgerHashFromHeader != ledgerHashFromMap {
+		correct := ledgerHashFromHeader != "" && ledgerHashFromHeader == ledgerHashFromMap
+		statState.record(correct, ledgerIndex)
+		if !correct {
 			mismatch++
 			log.Printf("Error: State hash mismatch for ledger %d: %s != %s\n", ledgerIndex, ledgerHashFromMap, ledgerHashFromHeader)
 		} else {
@@ -201,9 +203,13 @@ func checkingDiff(session *gocql.Session, startLedgerIndex uint64, endLedgerInde
 	ledgerHashFromMap := LoadStatesFromCursors(session, &statesMap, ledgerIndex, cursor)
 	ledgerHashFromHeader, _ := getHashesFromLedgerHeader(session, ledgerIndex)
 
-	if ledgerHashFromHeader != ledgerHashFromMap {
+	firstCorrect := ledgerHashFromHeader != "" && ledgerHashFromHeader == ledgerHashFromMap
+	statState.record(firstCorrect, ledgerIndex)
+	if !firstCorrect {
 		mismatch++
 		log.Printf("Error: State hash mismatch for ledger %d: %s != %s\n", ledgerIndex, ledgerHashFromMap, ledgerHashFromHeader)
+		log.Printf("Error: the start ledger is wrong, so the later ledgers cannot be checked incrementally\n")
+		statesMap.Free()
 		return mismatch
 	}
 	log.Printf("State hash for ledger %d is correct: %s\n\n", ledgerIndex, ledgerHashFromHeader)
@@ -215,7 +221,9 @@ func checkingDiff(session *gocql.Session, startLedgerIndex uint64, endLedgerInde
 		ledgerHashFromMap := UpdateStatesFromDiff(session, &statesMap, ledgerIndex)
 		ledgerHashFromHeader, _ := getHashesFromLedgerHeader(session, ledgerIndex)
 
-		if ledgerHashFromHeader != ledgerHashFromMap {
+		correct := ledgerHashFromHeader != "" && ledgerHashFromHeader == ledgerHashFromMap
+		statState.record(correct, ledgerIndex)
+		if !correct {
 			mismatch++
 			log.Printf("Error: State hash mismatch for ledger %d: %s != %s\n", ledgerIndex, ledgerHashFromMap, ledgerHashFromHeader)
 		} else {

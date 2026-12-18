@@ -86,6 +86,9 @@ func main() {
 	cluster.NumConns = 1
 	cluster.CQLVersion = *clusterCQLVersion
 	cluster.Keyspace = *keyspace
+	// Retry failed reads instead of aborting: a single timeout would otherwise end a long run
+	// (the checks call log.Fatal on any read error other than "not found").
+	cluster.RetryPolicy = &gocql.ExponentialBackoffRetryPolicy{NumRetries: 5, Min: 200 * time.Millisecond, Max: 10 * time.Second}
 
 	if *awsKeyspaces {
 		log.Println("AWS Keyspaces mode enabled. Applying TLS and specific port settings.")
@@ -178,5 +181,8 @@ func main() {
 		log.Fatalf("No validation type is selected")
 	}
 	mismatch := <-mismatchCh
-	log.Printf("Finish check from %d to %d : mismatches %d", *toLedgerIdx, *fromLedgerIdx, mismatch)
+	log.Printf("Finish check from %d to %d : mismatches %d", *fromLedgerIdx, *toLedgerIdx, mismatch)
+	if !printSummary(*fromLedgerIdx, *toLedgerIdx) {
+		os.Exit(1)
+	}
 }
