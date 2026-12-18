@@ -19,8 +19,10 @@
 
 #include "shamap/SHAMapLeafNode.hpp"
 
-#include <ripple/basics/contract.h>
-#include <ripple/beast/core/LexicalCast.h>
+#include "shamap/impl/XrplNamespace.hpp"
+
+#include <xrpl/basics/contract.h>
+#include <xrpl/beast/core/LexicalCast.h>
 
 namespace ripple {
 
@@ -30,7 +32,11 @@ SHAMapLeafNode::SHAMapLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std:
     assert(item_->size() >= 12);
 }
 
-SHAMapLeafNode::SHAMapLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid, SHAMapHash const& hash)
+SHAMapLeafNode::SHAMapLeafNode(
+    boost::intrusive_ptr<SHAMapItem const> item,
+    std::uint32_t cowid,
+    SHAMapHash const& hash
+)
     : SHAMapTreeNode(cowid, hash), item_(std::move(item))
 {
     assert(item_->size() >= 12);

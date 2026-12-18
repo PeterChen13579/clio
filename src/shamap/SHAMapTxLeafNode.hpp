@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -23,10 +25,11 @@
 #include "shamap/SHAMapItem.hpp"
 #include "shamap/SHAMapLeafNode.hpp"
 #include "shamap/SHAMapNodeID.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/basics/CountedObject.h>
-#include <ripple/protocol/HashPrefix.h>
-#include <ripple/protocol/digest.h>
+#include <xrpl/basics/CountedObject.h>
+#include <xrpl/protocol/HashPrefix.h>
+#include <xrpl/protocol/digest.h>
 
 namespace ripple {
 
@@ -39,7 +42,11 @@ public:
         updateHash();
     }
 
-    SHAMapTxLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid, SHAMapHash const& hash)
+    SHAMapTxLeafNode(
+        boost::intrusive_ptr<SHAMapItem const> item,
+        std::uint32_t cowid,
+        SHAMapHash const& hash
+    )
         : SHAMapLeafNode(std::move(item), cowid, hash)
     {
     }
@@ -59,7 +66,7 @@ public:
     void
     updateHash() final override
     {
-        hash_ = SHAMapHash{sha512Half(HashPrefix::transactionID, item_->slice())};
+        hash_ = SHAMapHash{sha512Half(HashPrefix::TransactionId, item_->slice())};
     }
 
     void
@@ -72,7 +79,7 @@ public:
     void
     serializeWithPrefix(Serializer& s) const final override
     {
-        s.add32(HashPrefix::transactionID);
+        s.add32(HashPrefix::TransactionId);
         s.addRaw(item_->slice());
     }
 };

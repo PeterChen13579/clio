@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -24,8 +26,9 @@
 #include "shamap/SHAMapNodeID.hpp"
 #include "shamap/SHAMapTreeNode.hpp"
 #include "shamap/impl/TaggedPointer.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/beast/utility/Journal.h>
+#include <xrpl/beast/utility/Journal.h>
 
 #include <atomic>
 #include <bit>

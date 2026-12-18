@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -23,15 +25,17 @@
 #include "shamap/SHAMapItem.hpp"
 #include "shamap/SHAMapLeafNode.hpp"
 #include "shamap/SHAMapNodeID.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/basics/CountedObject.h>
-#include <ripple/protocol/HashPrefix.h>
-#include <ripple/protocol/digest.h>
+#include <xrpl/basics/CountedObject.h>
+#include <xrpl/protocol/HashPrefix.h>
+#include <xrpl/protocol/digest.h>
 
 namespace ripple {
 
 /** A leaf node for a transaction and its associated metadata. */
-class SHAMapTxPlusMetaLeafNode final : public SHAMapLeafNode, public CountedObject<SHAMapTxPlusMetaLeafNode> {
+class SHAMapTxPlusMetaLeafNode final : public SHAMapLeafNode,
+                                       public CountedObject<SHAMapTxPlusMetaLeafNode> {
 public:
     SHAMapTxPlusMetaLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid)
         : SHAMapLeafNode(std::move(item), cowid)
@@ -39,7 +43,11 @@ public:
         updateHash();
     }
 
-    SHAMapTxPlusMetaLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid, SHAMapHash const& hash)
+    SHAMapTxPlusMetaLeafNode(
+        boost::intrusive_ptr<SHAMapItem const> item,
+        std::uint32_t cowid,
+        SHAMapHash const& hash
+    )
         : SHAMapLeafNode(std::move(item), cowid, hash)
     {
     }
@@ -59,7 +67,7 @@ public:
     void
     updateHash() final override
     {
-        hash_ = SHAMapHash{sha512Half(HashPrefix::txNode, item_->slice(), item_->key())};
+        hash_ = SHAMapHash{sha512Half(HashPrefix::TxNode, item_->slice(), item_->key())};
     }
 
     void
@@ -73,7 +81,7 @@ public:
     void
     serializeWithPrefix(Serializer& s) const final override
     {
-        s.add32(HashPrefix::txNode);
+        s.add32(HashPrefix::TxNode);
         s.addRaw(item_->slice());
         s.addBitString(item_->key());
     }

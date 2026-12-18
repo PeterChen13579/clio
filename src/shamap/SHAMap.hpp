@@ -4,6 +4,7 @@
 #include "shamap/SHAMapLeafNode.hpp"
 #include "shamap/SHAMapTreeNode.hpp"
 #include "shamap/impl/Type.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
 #include <stack>
 
@@ -27,11 +28,11 @@ enum class SHAMapState {
 
         Example: a map that's syncing a given peer's closing ledger.
      */
-    Synching = 2,
+    Syncing = 2,
 
     /** The map is known to not be valid.
 
-        Example: usually synching a corrupt ledger.
+        Example: usually syncing a corrupt ledger.
      */
     Invalid = 3,
 };
@@ -95,7 +96,11 @@ private:
 
     /** Update hashes up to the root */
     void
-    dirtyUp(SharedPtrNodeStack& stack, uint256 const& target, std::shared_ptr<SHAMapTreeNode> terminal);
+    dirtyUp(
+        SharedPtrNodeStack& stack,
+        uint256 const& target,
+        std::shared_ptr<SHAMapTreeNode> terminal
+    );
 
     // Simple descent
     // Get a child of the specified node

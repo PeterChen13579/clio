@@ -33,3 +33,13 @@ function(rpcspec_generate_instantiations)
         ${ARGN}
     )
 endfunction()
+
+# DataVerify branch: macros from cmake/CGo.cmake that build tools/db_checker.
+function(add_cgo_executable GO_MOD_NAME GO_FILES CGO_DEPS GO_BIN)
+endfunction()
+
+function(cgo_build_envs)
+endfunction()
+
+function(cgo_fetch_cflags_and_ldflags)
+endfunction()

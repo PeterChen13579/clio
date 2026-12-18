@@ -6,6 +6,7 @@
 #include "shamap/SHAMapLeafNode.hpp"
 #include "shamap/SHAMapTxLeafNode.hpp"
 #include "shamap/SHAMapTxPlusMetaLeafNode.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
 namespace ripple {
 
@@ -21,7 +22,7 @@ makeTypedLeaf(SHAMapNodeType type, boost::intrusive_ptr<SHAMapItem const> item, 
     if (type == SHAMapNodeType::tnACCOUNT_STATE)
         return std::make_shared<SHAMapAccountStateLeafNode>(std::move(item), owner);
 
-    LogicError(
+    logicError(
         "Attempt to create leaf node of unknown type " +
         std::to_string(static_cast<std::underlying_type_t<SHAMapNodeType>>(type))
     );
@@ -295,14 +296,18 @@ SHAMap::unshareNode(std::shared_ptr<Node> node, SHAMapNodeID const& nodeID)
 }
 
 void
-SHAMap::dirtyUp(SharedPtrNodeStack& stack, uint256 const& target, std::shared_ptr<SHAMapTreeNode> child)
+SHAMap::dirtyUp(
+    SharedPtrNodeStack& stack,
+    uint256 const& target,
+    std::shared_ptr<SHAMapTreeNode> child
+)
 {
     // walk the tree up from through the inner nodes to the root_
     // update hashes and links
     // stack is a path of inner nodes up to, but not including, child
     // child can be an inner node or a leaf
 
-    assert((state_ != SHAMapState::Synching) && (state_ != SHAMapState::Immutable));
+    assert((state_ != SHAMapState::Syncing) && (state_ != SHAMapState::Immutable));
     assert(child && (child->cowid() == cowid_));
 
     while (!stack.empty()) {

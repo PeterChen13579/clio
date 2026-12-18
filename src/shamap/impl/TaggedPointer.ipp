@@ -17,10 +17,12 @@
 */
 //==============================================================================
 
+#include "shamap/SHAMapInnerNode.hpp"
+#include "shamap/impl/TaggedPointer.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
+
 #include <boost/pool/pool_alloc.hpp>
-#include <ripple/basics/ByteUtilities.h>
-#include <shamap/SHAMapInnerNode.hpp>
-#include <shamap/impl/TaggedPointer.hpp>
+#include <xrpl/basics/ByteUtilities.h>
 
 #include <array>
 #include <bit>
@@ -58,7 +60,8 @@ initArrayChunkSizeBytes(std::index_sequence<I...>)
         boundaries[I] * elementSizeBytes...,
     };
 }
-constexpr auto arrayChunkSizeBytes = initArrayChunkSizeBytes(std::make_index_sequence<boundaries.size()>{});
+constexpr auto arrayChunkSizeBytes =
+    initArrayChunkSizeBytes(std::make_index_sequence<boundaries.size()>{});
 
 template <std::size_t... I>
 constexpr std::array<size_t, boundaries.size()>
@@ -68,7 +71,8 @@ initArrayChunksPerBlock(std::index_sequence<I...>)
         blockSizeBytes / arrayChunkSizeBytes[I]...,
     };
 }
-constexpr auto chunksPerBlock = initArrayChunksPerBlock(std::make_index_sequence<boundaries.size()>{});
+constexpr auto chunksPerBlock =
+    initArrayChunksPerBlock(std::make_index_sequence<boundaries.size()>{});
 
 [[nodiscard]] inline std::uint8_t
 numAllocatedChildren(std::uint8_t n)
@@ -81,7 +85,9 @@ numAllocatedChildren(std::uint8_t n)
 boundariesIndex(std::uint8_t numChildren)
 {
     assert(numChildren <= SHAMapInnerNode::branchFactor);
-    return std::distance(boundaries.begin(), std::lower_bound(boundaries.begin(), boundaries.end(), numChildren));
+    return std::distance(
+        boundaries.begin(), std::lower_bound(boundaries.begin(), boundaries.end(), numChildren)
+    );
 }
 
 template <std::size_t... I>
@@ -332,7 +338,8 @@ inline TaggedPointer::TaggedPointer(
             if (inSrc && inDst) {
                 // keep
                 new (&dstHashes[dstIndex]) SHAMapHash{srcHashes[srcIndex]};
-                new (&dstChildren[dstIndex]) std::shared_ptr<SHAMapTreeNode>{std::move(srcChildren[srcIndex])};
+                new (&dstChildren[dstIndex])
+                    std::shared_ptr<SHAMapTreeNode>{std::move(srcChildren[srcIndex])};
                 ++dstIndex;
                 ++srcIndex;
             } else if (inSrc && !inDst) {
@@ -373,7 +380,11 @@ inline TaggedPointer::TaggedPointer(
     }
 }
 
-inline TaggedPointer::TaggedPointer(TaggedPointer&& other, std::uint16_t isBranch, std::uint8_t toAllocate)
+inline TaggedPointer::TaggedPointer(
+    TaggedPointer&& other,
+    std::uint16_t isBranch,
+    std::uint8_t toAllocate
+)
     : TaggedPointer(std::move(other))
 {
     auto const oldNumAllocated = capacity();
@@ -394,7 +405,8 @@ inline TaggedPointer::TaggedPointer(TaggedPointer&& other, std::uint16_t isBranc
         // new arrays are dense, old arrays are sparse
         iterNonEmptyChildIndexes(isBranch, [&](auto branchNum, auto indexNum) {
             new (&newHashes[branchNum]) SHAMapHash{oldHashes[indexNum]};
-            new (&newChildren[branchNum]) std::shared_ptr<SHAMapTreeNode>{std::move(oldChildren[indexNum])};
+            new (&newChildren[branchNum])
+                std::shared_ptr<SHAMapTreeNode>{std::move(oldChildren[indexNum])};
         });
         // Run the constructors for the remaining elements
         for (int i = 0; i < SHAMapInnerNode::branchFactor; ++i) {
@@ -408,7 +420,8 @@ inline TaggedPointer::TaggedPointer(TaggedPointer&& other, std::uint16_t isBranc
         int curCompressedIndex = 0;
         iterNonEmptyChildIndexes(isBranch, [&](auto branchNum, auto indexNum) {
             new (&newHashes[curCompressedIndex]) SHAMapHash{oldHashes[indexNum]};
-            new (&newChildren[curCompressedIndex]) std::shared_ptr<SHAMapTreeNode>{std::move(oldChildren[indexNum])};
+            new (&newChildren[curCompressedIndex])
+                std::shared_ptr<SHAMapTreeNode>{std::move(oldChildren[indexNum])};
             ++curCompressedIndex;
         });
         // Run the constructors for the remaining elements

@@ -20,10 +20,11 @@
 #include "shamap/SHAMapNodeID.hpp"
 
 #include "shamap/SHAMap.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/beast/core/LexicalCast.h>
-#include <ripple/crypto/csprng.h>
-#include <ripple/protocol/Serializer.h>
+#include <xrpl/beast/core/LexicalCast.h>
+#include <xrpl/crypto/csprng.h>
+#include <xrpl/protocol/Serializer.h>
 
 #include <cassert>
 

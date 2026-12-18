@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -21,11 +23,12 @@
 #define RIPPLE_SHAMAP_SHAMAPTREENODE_H_INCLUDED
 
 #include "shamap/SHAMapNodeID.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/basics/CountedObject.h>
-#include <ripple/basics/SHAMapHash.h>
-#include <ripple/beast/utility/Journal.h>
-#include <ripple/protocol/Serializer.h>
+#include <xrpl/basics/CountedObject.h>
+#include <xrpl/basics/SHAMapHash.h>
+#include <xrpl/beast/utility/Journal.h>
+#include <xrpl/protocol/Serializer.h>
 
 #include <cstdint>
 #include <memory>
@@ -76,7 +79,8 @@ protected:
     {
     }
 
-    explicit SHAMapTreeNode(std::uint32_t cowid, SHAMapHash const& hash) noexcept : hash_(hash), cowid_(cowid)
+    explicit SHAMapTreeNode(std::uint32_t cowid, SHAMapHash const& hash) noexcept
+        : hash_(hash), cowid_(cowid)
     {
     }
     /** @} */

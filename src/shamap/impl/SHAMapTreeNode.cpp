@@ -24,15 +24,16 @@
 #include "shamap/SHAMapLeafNode.hpp"
 #include "shamap/SHAMapTxLeafNode.hpp"
 #include "shamap/SHAMapTxPlusMetaLeafNode.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
 #include <openssl/sha.h>
-#include <ripple/basics/Log.h>
-#include <ripple/basics/Slice.h>
-#include <ripple/basics/contract.h>
-#include <ripple/basics/safe_cast.h>
-#include <ripple/beast/core/LexicalCast.h>
-#include <ripple/protocol/HashPrefix.h>
-#include <ripple/protocol/digest.h>
+#include <xrpl/basics/Log.h>
+#include <xrpl/basics/Slice.h>
+#include <xrpl/basics/contract.h>
+#include <xrpl/basics/safe_cast.h>
+#include <xrpl/beast/core/LexicalCast.h>
+#include <xrpl/protocol/HashPrefix.h>
+#include <xrpl/protocol/digest.h>
 
 #include <mutex>
 
@@ -41,7 +42,7 @@ namespace ripple {
 std::shared_ptr<SHAMapTreeNode>
 SHAMapTreeNode::makeTransaction(Slice data, SHAMapHash const& hash, bool hashValid)
 {
-    auto item = make_shamapitem(sha512Half(HashPrefix::transactionID, data), data);
+    auto item = make_shamapitem(sha512Half(HashPrefix::TransactionId, data), data);
 
     if (hashValid)
         return std::make_shared<SHAMapTxLeafNode>(std::move(item), 0, hash);
@@ -140,28 +141,30 @@ SHAMapTreeNode::makeAccountState(Slice data, SHAMapHash const& hash, bool hashVa
 //     // FIXME: Use SerialIter::get32?
 //     // Extract the prefix
 //     auto const type = safe_cast<HashPrefix>(
-//         (safe_cast<std::uint32_t>(rawNode[0]) << 24) + (safe_cast<std::uint32_t>(rawNode[1]) << 16) +
-//         (safe_cast<std::uint32_t>(rawNode[2]) << 8) + (safe_cast<std::uint32_t>(rawNode[3]))
+//         (safe_cast<std::uint32_t>(rawNode[0]) << 24) + (safe_cast<std::uint32_t>(rawNode[1]) <<
+//         16) + (safe_cast<std::uint32_t>(rawNode[2]) << 8) +
+//         (safe_cast<std::uint32_t>(rawNode[3]))
 //     );
 
 //     rawNode.remove_prefix(4);
 
 //     bool const hashValid = true;
 
-//     if (type == HashPrefix::transactionID)
+//     if (type == HashPrefix::TransactionId)
 //         return makeTransaction(rawNode, hash, hashValid);
 
-//     if (type == HashPrefix::leafNode)
+//     if (type == HashPrefix::LeafNode)
 //         return makeAccountState(rawNode, hash, hashValid);
 
-//     if (type == HashPrefix::innerNode)
+//     if (type == HashPrefix::InnerNode)
 //         return SHAMapInnerNode::makeFullInner(rawNode, hash, hashValid);
 
-//     if (type == HashPrefix::txNode)
+//     if (type == HashPrefix::TxNode)
 //         return makeTransactionWithMeta(rawNode, hash, hashValid);
 
 //     Throw<std::runtime_error>(
-//         "prefix: unknown type (" + std::to_string(safe_cast<std::underlying_type_t<HashPrefix>>(type)) + ")"
+//         "prefix: unknown type (" +
+//         std::to_string(safe_cast<std::underlying_type_t<HashPrefix>>(type)) + ")"
 //     );
 // }
 

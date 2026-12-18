@@ -21,14 +21,15 @@
 
 #include "shamap/SHAMapTreeNode.hpp"
 #include "shamap/impl/TaggedPointer.ipp"
+#include "shamap/impl/XrplNamespace.hpp"
 
-#include <ripple/basics/Log.h>
-#include <ripple/basics/Slice.h>
-#include <ripple/basics/contract.h>
-#include <ripple/basics/spinlock.h>
-#include <ripple/beast/core/LexicalCast.h>
-#include <ripple/protocol/HashPrefix.h>
-#include <ripple/protocol/digest.h>
+#include <xrpl/basics/Log.h>
+#include <xrpl/basics/Slice.h>
+#include <xrpl/basics/contract.h>
+#include <xrpl/basics/spinlock.h>
+#include <xrpl/beast/core/LexicalCast.h>
+#include <xrpl/protocol/HashPrefix.h>
+#include <xrpl/protocol/digest.h>
 
 #include <algorithm>
 #include <iterator>
@@ -81,7 +82,8 @@ SHAMapInnerNode::clone(std::uint32_t cowid) const
     SHAMapHash *cloneHashes, *thisHashes;
     std::shared_ptr<SHAMapTreeNode>*cloneChildren, *thisChildren;
     // structured bindings can't be captured in c++ 17; use tie instead
-    std::tie(std::ignore, cloneHashes, cloneChildren) = p->hashesAndChildren_.getHashesAndChildren();
+    std::tie(std::ignore, cloneHashes, cloneChildren) =
+        p->hashesAndChildren_.getHashesAndChildren();
     std::tie(std::ignore, thisHashes, thisChildren) = hashesAndChildren_.getHashesAndChildren();
 
     if (thisIsSparse) {
@@ -90,10 +92,12 @@ SHAMapInnerNode::clone(std::uint32_t cowid) const
             cloneHashes[cloneChildIndex++] = thisHashes[indexNum];
         });
     } else {
-        iterNonEmptyChildIndexes([&](auto branchNum, auto indexNum) { cloneHashes[branchNum] = thisHashes[indexNum]; });
+        iterNonEmptyChildIndexes([&](auto branchNum, auto indexNum) {
+            cloneHashes[branchNum] = thisHashes[indexNum];
+        });
     }
 
-    spinlock sl(lock_);
+    Spinlock sl(lock_);
     std::lock_guard lock(sl);
 
     if (thisIsSparse) {
@@ -124,7 +128,7 @@ SHAMapInnerNode::makeFullInner(Slice data, SHAMapHash const& hash, bool hashVali
     auto hashes = ret->hashesAndChildren_.getHashes();
 
     for (int i = 0; i < branchFactor; ++i) {
-        hashes[i].as_uint256() = si.getBitString<256>();
+        hashes[i].asUInt256() = si.getBitString<256>();
 
         if (hashes[i].isNonZero())
             ret->isBranch_ |= (1 << i);
@@ -163,7 +167,7 @@ SHAMapInnerNode::makeCompressedInner(Slice data)
         if (pos >= branchFactor)
             Throw<std::runtime_error>("invalid CI node");
 
-        hashes[pos].as_uint256() = hash;
+        hashes[pos].asUInt256() = hash;
 
         if (hashes[pos].isNonZero())
             ret->isBranch_ |= (1 << pos);
@@ -179,11 +183,11 @@ SHAMapInnerNode::updateHash()
 {
     uint256 nh;
     if (isBranch_ != 0) {
-        sha512_half_hasher h;
+        Sha512HalfHasher h;
         using beast::hash_append;
-        hash_append(h, HashPrefix::innerNode);
+        hash_append(h, HashPrefix::InnerNode);
         iterChildren([&](SHAMapHash const& hh) { hash_append(h, hh); });
-        nh = static_cast<typename sha512_half_hasher::result_type>(h);
+        nh = static_cast<typename Sha512HalfHasher::result_type>(h);
     }
     hash_ = SHAMapHash{nh};
 }
@@ -212,12 +216,12 @@ SHAMapInnerNode::serializeForWire(Serializer& s) const
         // compressed node
         auto hashes = hashesAndChildren_.getHashes();
         iterNonEmptyChildIndexes([&](auto branchNum, auto indexNum) {
-            s.addBitString(hashes[indexNum].as_uint256());
+            s.addBitString(hashes[indexNum].asUInt256());
             s.add8(branchNum);
         });
         s.add8(wireTypeCompressedInner);
     } else {
-        iterChildren([&](SHAMapHash const& hh) { s.addBitString(hh.as_uint256()); });
+        iterChildren([&](SHAMapHash const& hh) { s.addBitString(hh.asUInt256()); });
         s.add8(wireTypeInner);
     }
 }
@@ -227,8 +231,8 @@ SHAMapInnerNode::serializeWithPrefix(Serializer& s) const
 {
     assert(!isEmpty());
 
-    s.add32(HashPrefix::innerNode);
-    iterChildren([&](SHAMapHash const& hh) { s.addBitString(hh.as_uint256()); });
+    s.add32(HashPrefix::InnerNode);
+    iterChildren([&](SHAMapHash const& hh) { s.addBitString(hh.asUInt256()); });
 }
 
 std::string
@@ -263,7 +267,8 @@ SHAMapInnerNode::setChild(int m, std::shared_ptr<SHAMapTreeNode> child)
     auto const dstToAllocate = popcnt16(dstIsBranch);
     // change hashesAndChildren to remove the element, or make room for the
     // added element, if necessary
-    hashesAndChildren_ = TaggedPointer(std::move(hashesAndChildren_), isBranch_, dstIsBranch, dstToAllocate);
+    hashesAndChildren_ =
+        TaggedPointer(std::move(hashesAndChildren_), isBranch_, dstIsBranch, dstToAllocate);
 
     isBranch_ = dstIsBranch;
 
@@ -300,7 +305,7 @@ SHAMapInnerNode::getChildPointer(int branch)
 
     auto const index = *getChildIndex(branch);
 
-    packed_spinlock sl(lock_, index);
+    PackedSpinlock sl(lock_, index);
     std::lock_guard lock(sl);
     return hashesAndChildren_.getChildren()[index].get();
 }
@@ -313,7 +318,7 @@ SHAMapInnerNode::getChild(int branch)
 
     auto const index = *getChildIndex(branch);
 
-    packed_spinlock sl(lock_, index);
+    PackedSpinlock sl(lock_, index);
     std::lock_guard lock(sl);
     return hashesAndChildren_.getChildren()[index];
 }
@@ -338,7 +343,7 @@ SHAMapInnerNode::canonicalizeChild(int branch, std::shared_ptr<SHAMapTreeNode> n
     auto [_, hashes, children] = hashesAndChildren_.getHashesAndChildren();
     assert(node->getHash() == hashes[childIndex]);
 
-    packed_spinlock sl(lock_, childIndex);
+    PackedSpinlock sl(lock_, childIndex);
     std::lock_guard lock(sl);
 
     if (children[childIndex]) {

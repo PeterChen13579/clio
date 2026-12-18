@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -21,12 +23,13 @@
 #define RIPPLE_SHAMAP_SHAMAPITEM_H_INCLUDED
 
 #include "shamap/SlabAllocator.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
 #include <boost/smart_ptr/intrusive_ptr.hpp>
-#include <ripple/basics/ByteUtilities.h>
-#include <ripple/basics/CountedObject.h>
-#include <ripple/basics/Slice.h>
-#include <ripple/basics/base_uint.h>
+#include <xrpl/basics/ByteUtilities.h>
+#include <xrpl/basics/CountedObject.h>
+#include <xrpl/basics/Slice.h>
+#include <xrpl/basics/base_uint.h>
 
 #include <cassert>
 
@@ -62,9 +65,12 @@ private:
     // the only way to properly create one is to first allocate enough memory
     // so we limit this constructor to codepaths that do this right and limit
     // arbitrary construction.
-    SHAMapItem(uint256 const& tag, Slice data) : tag_(tag), size_(static_cast<std::uint32_t>(data.size()))
+    SHAMapItem(uint256 const& tag, Slice data)
+        : tag_(tag), size_(static_cast<std::uint32_t>(data.size()))
     {
-        std::memcpy(reinterpret_cast<std::uint8_t*>(this) + sizeof(*this), data.data(), data.size());
+        std::memcpy(
+            reinterpret_cast<std::uint8_t*>(this) + sizeof(*this), data.data(), data.size()
+        );
     }
 
 public:
@@ -130,7 +136,7 @@ intrusive_ptr_add_ref(SHAMapItem const* x)
     // This can only happen if someone releases the last reference to the
     // item while we were trying to increment the refcount.
     if (x->refcount_++ == 0)
-        LogicError("SHAMapItem: the reference count is 0!");
+        logicError("SHAMapItem: the reference count is 0!");
 }
 
 inline void
@@ -139,13 +145,13 @@ intrusive_ptr_release(SHAMapItem const* x)
     if (--x->refcount_ == 0) {
         auto p = reinterpret_cast<std::uint8_t const*>(x);
 
-        // The SHAMapItem constuctor isn't trivial (because the destructor
+        // The SHAMapItem constructor isn't trivial (because the destructor
         // for CountedObject isn't) so we can't avoid calling it here, but
         // plan for a future where we might not need to.
         if constexpr (!std::is_trivially_destructible_v<SHAMapItem>)
             std::destroy_at(x);
 
-        // If the slabber doens't claim this pointer, it was allocated
+        // If the slabber doesn't claim this pointer, it was allocated
         // manually, so we free it manually.
         if (!detail::slabber.deallocate(const_cast<std::uint8_t*>(p)))
             delete[] p;

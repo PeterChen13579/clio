@@ -1,4 +1,9 @@
-#include <ripple/basics/SHAMapHash.h>
+#pragma once
+
+#include "shamap/impl/XrplNamespace.hpp"
+
+#include <xrpl/basics/SHAMapHash.h>
+
 namespace ripple {
 
 enum class SHAMapType {

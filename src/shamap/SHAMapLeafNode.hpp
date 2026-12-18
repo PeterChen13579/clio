@@ -1,3 +1,5 @@
+#pragma once
+
 //------------------------------------------------------------------------------
 /*
     This file is part of rippled: https://github.com/ripple/rippled
@@ -23,6 +25,7 @@
 #include "shamap/SHAMapItem.hpp"
 #include "shamap/SHAMapNodeID.hpp"
 #include "shamap/SHAMapTreeNode.hpp"
+#include "shamap/impl/XrplNamespace.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -35,7 +38,11 @@ protected:
 
     SHAMapLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid);
 
-    SHAMapLeafNode(boost::intrusive_ptr<SHAMapItem const> item, std::uint32_t cowid, SHAMapHash const& hash);
+    SHAMapLeafNode(
+        boost::intrusive_ptr<SHAMapItem const> item,
+        std::uint32_t cowid,
+        SHAMapHash const& hash
+    );
 
 public:
     SHAMapLeafNode(SHAMapLeafNode const&) = delete;
