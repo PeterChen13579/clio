@@ -119,24 +119,45 @@ func getLedgerStatesCursor(session *gocql.Session, diff uint32, startIdx uint64)
 	return ret, nil
 }
 
+// diffReadWorkers is how many objects of one ledger's diff are read from the database at the same time.
+const diffReadWorkers = 64
+
 func UpdateStatesFromDiff(session *gocql.Session, statesMap *shamap.GoSHAMap, ledgerIndex uint64) string {
 	diffs := getIndexesFromDiff(session, ledgerIndex)
-	for _, diff := range diffs {
-		var object []byte
-		err := session.Query("select object from objects where key = ? and sequence <= ? order by sequence desc limit 1",
-			diff, ledgerIndex).Scan(&object)
-		if err != nil {
-			log.Fatal(err)
-		}
-		statesMapMutex.Lock()
-		if len(object) == 0 { // object removed
-			statesMap.DeleteKey(diff)
-		} else { // object updated, API may change to UpdateStateItem
-			statesMap.DeleteKey(diff)
-			statesMap.AddStateItem(diff, object, uint32(len(object)))
-		}
-		statesMapMutex.Unlock()
+
+	// Read the objects in parallel: a ledger changes hundreds of them, and reading them one at a time is
+	// what makes this check slow. Each worker writes only its own entries of objects.
+	objects := make([][]byte, len(diffs))
+	indexes := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < min(diffReadWorkers, len(diffs)); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range indexes {
+				err := session.Query("select object from objects where key = ? and sequence <= ? order by sequence desc limit 1",
+					diffs[i], ledgerIndex).Scan(&objects[i])
+				if err != nil {
+					log.Fatalf("Error: %v reading object %x for ledger %d", err, diffs[i], ledgerIndex)
+				}
+			}
+		}()
 	}
+	for i := range diffs {
+		indexes <- i
+	}
+	close(indexes)
+	wg.Wait()
+
+	// Each key appears once in a ledger's diff, so the order the changes are applied in does not matter.
+	statesMapMutex.Lock()
+	for i, diff := range diffs {
+		statesMap.DeleteKey(diff)
+		if len(objects[i]) != 0 { // an empty object means the object was deleted
+			statesMap.AddStateItem(diff, objects[i], uint32(len(objects[i])))
+		}
+	}
+	statesMapMutex.Unlock()
 	return statesMap.GetHash()
 }
 
