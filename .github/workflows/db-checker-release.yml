@@ -1,0 +1,131 @@
+name: Build db_checker
+
+# Builds tools/db_checker for Linux x86_64 in Clio's CI image and publishes it as a release of this repository,
+# so it can be downloaded onto a Clio host without building there.
+
+on:
+  push:
+    branches: [DataVerify]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/xrplf/xrpld/nix-ubuntu:sha-d10aba2
+    env:
+      CC: gcc
+      CXX: g++
+      CCACHE_DISABLE: "1"
+      GOFLAGS: -buildvcs=false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Prepare environment
+        run: |
+          git config --global --add safe.directory "${PWD}"
+          echo "CONAN_HOME=${RUNNER_TEMP}/.conan2" >>"${GITHUB_ENV}"
+
+          # Go and patchelf are not part of the CI image
+          TOOLS="${RUNNER_TEMP}/tools"
+          mkdir -p "${TOOLS}"
+          curl -fsSL https://go.dev/dl/go1.23.5.linux-amd64.tar.gz | tar -xz -C "${TOOLS}"
+          curl -fsSL https://github.com/NixOS/patchelf/releases/download/0.19.3/patchelf-0.19.3-x86_64.tar.gz | tar -xz -C "${TOOLS}"
+          echo "${TOOLS}/go/bin" >>"${GITHUB_PATH}"
+          echo "${TOOLS}/bin" >>"${GITHUB_PATH}"
+
+      - name: Show tools
+        run: |
+          gcc --version | head -1
+          go version
+          patchelf --version
+          cmake --version | head -1
+          conan --version
+
+      - name: Setup conan
+        run: conan/init.sh
+
+      - name: Run conan
+        uses: ./.github/actions/conan
+        with:
+          build_type: Release
+
+      - name: Run CMake
+        run: |
+          cmake \
+              -B build \
+              -S . \
+              -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE:FILEPATH=build/generators/conan_toolchain.cmake \
+              -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build db_checker
+        run: cmake --build build --parallel "$(nproc)" --target db_checker_go
+
+      - name: Use the system loader
+        # The Nix toolchain links against a loader in the Nix store, which Clio hosts do not have.
+        run: |
+          BIN=build/tools/db_checker/db_checker
+          echo "Interpreter before: $(patchelf --print-interpreter "${BIN}")"
+          patchelf --set-interpreter "$(bin/nix/default-loader-path.sh)" --remove-rpath "${BIN}"
+          echo "Interpreter after: $(patchelf --print-interpreter "${BIN}")"
+          echo "Needed libraries: $(patchelf --print-needed "${BIN}" | tr '\n' ' ')"
+          echo "Newest glibc symbol version: $(objdump -T "${BIN}" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: db_checker
+          path: build/tools/db_checker/db_checker
+          if-no-files-found: error
+
+  release:
+    name: Check and release
+    needs: build
+    # Same OS as the Clio hosts
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: db_checker
+
+      - name: Check that it runs
+        run: |
+          chmod +x db_checker
+          file db_checker
+          ldd db_checker
+          ./db_checker --help
+          sha256sum db_checker | tee db_checker.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="db-checker-${GITHUB_SHA::8}"
+          SHA256="$(cut -d' ' -f1 db_checker.sha256)"
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              gh release create "${TAG}" \
+                  --repo "${GITHUB_REPOSITORY}" \
+                  --target "${GITHUB_SHA}" \
+                  --prerelease \
+                  --title "${TAG}" \
+                  --notes "db_checker for Linux x86_64, built from ${GITHUB_SHA}. sha256: ${SHA256}"
+          fi
+          gh release upload "${TAG}" db_checker db_checker.sha256 --repo "${GITHUB_REPOSITORY}" --clobber
+          echo "Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/db_checker"
+          echo "sha256: ${SHA256}"

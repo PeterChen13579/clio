@@ -88,10 +88,8 @@ macro(cgo_fetch_cflags_and_ldflags)
         list(APPEND CGO_CXXFLAGS "-isystem${P}")
     endforeach()
 
-    list(
-        APPEND CGO_LDFLAGS
-        "-L."
-        "-L${CMAKE_BINARY_DIR}"
+    list(APPEND CGO_LDFLAGS "-L." "-L${CMAKE_BINARY_DIR}")
+    set(CGO_LIBS
         # Static libraries resolve left to right: keep each library before the ones it depends on.
         "-lSHAMap"
         "-lclio_etl"
@@ -107,6 +105,20 @@ macro(cgo_fetch_cflags_and_ldflags)
         "-ldl"
         "-lxxhash"
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # GNU ld does not go back to earlier static libraries: a group lets it resolve references between them.
+        # Link the C++ runtime statically, like Clio, so the binary runs on systems with an older libstdc++.
+        list(
+            APPEND CGO_LDFLAGS
+            "-Wl,--start-group"
+            ${CGO_LIBS}
+            "-Wl,--end-group"
+            "-static-libstdc++"
+            "-static-libgcc"
+        )
+    else()
+        list(APPEND CGO_LDFLAGS ${CGO_LIBS})
+    endif()
     list(
         APPEND CGO_CXXFLAGS
         "-I${CMAKE_CURRENT_SOURCE_DIR}/../../src"
